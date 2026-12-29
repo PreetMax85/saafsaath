@@ -1,0 +1,21 @@
+import type { Metadata } from "next";
+import { MapView } from "@/components/map";
+import { getDb } from "@/db";
+import { fmtDate, plural } from "@/lib/format";
+import { hotspots } from "@/server/community";
+
+export const metadata: Metadata = { title: "Repeat hotspots" };
+export default async function Hotspots() {
+  const rows = await hotspots(await getDb());
+  return (
+    <div className="mx-auto max-w-3xl px-4 py-6">
+      <h1>Places that keep getting dirty</h1>
+      <p className="mt-2">Volunteers cleaned each of these at least three times in six months. That usually means a missing bin or missed collection, not a lack of volunteers. Take this list to your ward office.</p>
+      {rows.length === 0 ? <p className="card mt-6 p-5">No repeat hotspots yet.</p> : <>
+        <MapView className="no-print my-6 h-72 rounded-[14px] border border-line" fit pins={rows.map((r, i) => ({ id: String(i), lat: r.lat, lng: r.lng, type: "drive", label: `${r.area}: cleaned ${r.times} times`, count: r.times }))} />
+        <div className="overflow-x-auto"><table className="card w-full text-left"><thead><tr className="border-b border-line">{["Area", "Cleaned", "Bags", "First", "Latest"].map((h) => <th key={h} scope="col" className="p-3">{h}</th>)}</tr></thead>
+          <tbody>{rows.map((r, i) => <tr key={i} className="border-b border-line last:border-0"><th scope="row" className="p-3">{r.area}<span className="hint block font-normal">near {r.lat.toFixed(4)}, {r.lng.toFixed(4)}</span></th><td className="p-3">{plural(r.times, "time")}</td><td className="p-3">{r.bags}</td><td className="whitespace-nowrap p-3">{fmtDate(r.first)}</td><td className="whitespace-nowrap p-3">{fmtDate(r.last)}</td></tr>)}</tbody></table></div>
+        <p className="no-print mt-5"><a className="btn" href="/hotspots/export" download>Download as spreadsheet (CSV)</a></p></>}
+    </div>
+  );
+}

@@ -1,69 +1,40 @@
-import Image from "next/image";
+import Link from "next/link";
+import { Explore } from "@/components/explore";
+import { AutoRefresh } from "@/components/ui";
+import { getDb } from "@/db";
+import { BRAND } from "@/lib/brand";
+import { getViewer } from "@/server/auth";
+import { listOpen } from "@/server/cleanups";
+import { cityTotals, listSpots, myUpcoming } from "@/server/community";
+import { fmtWhen } from "@/lib/format";
 
-export default function Home() {
+export default async function Home() {
+  const [db, me] = [await getDb(), await getViewer()];
+  const [cleanups, spots, totals, mine] = await Promise.all([listOpen(db, me), listSpots(db), cityTotals(db), me ? myUpcoming(db, me) : []]);
+  const next = mine[0];
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+    <>
+      <AutoRefresh seconds={45} />
+      {!me && (
+        <section className="mx-auto max-w-6xl px-4 py-7 sm:py-10 lg:flex lg:items-end lg:justify-between lg:gap-12">
+          <div>
+            <h1 className="max-w-xl">Free for an hour? Clean a street with someone nearby.</h1>
+            <p className="mt-3 max-w-xl text-lg">Drop a pin where you&apos;re cleaning in {BRAND.city}, or join a person who already has. Bring gloves, leave it better.</p>
+            <div className="mt-5 flex flex-wrap gap-3"><Link href="/new" className="btn btn-go">I&apos;m cleaning now</Link><a href="#cleanups" className="btn">See who&apos;s out</a></div>
+          </div>
+          {totals.cleanups > 0 && (
+            <dl className="mt-7 flex gap-8 lg:mt-0">
+              {([["Bags", totals.bags], ["People", totals.people], ["Hours", totals.hours]] as const).map(([k, v]) => <div key={k} className="flex flex-col-reverse"><dt className="hint">{k}</dt><dd className="num text-4xl">{v.toLocaleString("en-IN")}</dd></div>)}
+            </dl>
+          )}
+        </section>
+      )}
+      {next && (
+        <Link href={`/c/${next.id}`} className="flex flex-wrap items-center justify-between gap-x-4 bg-vis px-4 py-3 font-semibold">
+          <span>{next.phase === "active" ? "On now" : next.phase === "wrapup" && next.isHost ? "Finish up" : fmtWhen(next.startsAt)}: {next.title}</span><span className="underline underline-offset-4">Open</span>
+        </Link>
+      )}
+      <div id="cleanups"><Explore cleanups={cleanups} spots={spots} /></div>
+    </>
   );
 }

@@ -1,0 +1,48 @@
+"use client";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { createCrew, markRead, setCrew, updateProfile } from "@/app/actions";
+import { AREA_NAMES } from "@/domain/geo";
+import { CREW_KINDS } from "@/domain/options";
+import { authClient } from "@/lib/auth-client";
+import { ErrorText, Radios, useAct } from "./ui";
+
+export function ProfileForm({ name, area }: { name: string; area: string | null }) {
+  const { pending, error, run } = useAct();
+  const [saved, setSaved] = useState(false);
+  return (
+    <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); const d = new FormData(e.currentTarget); setSaved(false); run(() => updateProfile({ name: d.get("name"), homeArea: d.get("area") || null }), () => setSaved(true)); }}>
+      <label className="block"><span className="label">Name</span><input className="field" name="name" defaultValue={name} required minLength={2} maxLength={60} /></label>
+      <label className="block"><span className="label">Your area (public)</span><select className="field" name="area" defaultValue={area ?? ""}><option value="">Not set</option>{AREA_NAMES.map((a) => <option key={a}>{a}</option>)}</select></label>
+      <button className="btn" disabled={pending}>Save</button>{saved && !pending && <span role="status" className="ml-3">Saved</span>}<ErrorText>{error}</ErrorText>
+    </form>
+  );
+}
+
+export function CrewForm({ crews, current }: { crews: { id: string; name: string }[]; current: { id: string; name: string } | null }) {
+  const { pending, error, run } = useAct();
+  const [kind, setKind] = useState<keyof typeof CREW_KINDS>("college");
+  if (current) return <div className="space-y-3"><p>You&apos;re in <strong>{current.name}</strong>. Your points count towards its total.</p><button type="button" className="btn btn-sm" disabled={pending} onClick={() => confirm(`Leave ${current.name}? Your points leave with you.`) && run(() => setCrew(null))}>Leave crew</button><ErrorText>{error}</ErrorText></div>;
+  return (
+    <div className="space-y-4">
+      <p>Represent your college, society or group of friends.</p>
+      {crews.length > 0 && <form className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); const id = String(new FormData(e.currentTarget).get("crew")); run(() => setCrew(id)); }}><label className="min-w-0 flex-1"><span className="label">Join a crew</span><select className="field" name="crew" required defaultValue=""><option value="" disabled>Choose</option>{crews.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label><button className="btn" disabled={pending}>Join</button></form>}
+      <details><summary className="link">Start a new crew</summary>
+        <form className="mt-3 space-y-3" onSubmit={(e) => { e.preventDefault(); const name = new FormData(e.currentTarget).get("name"); run(() => createCrew({ name, kind })); }}>
+          <label className="block"><span className="label">Crew name</span><input className="field" name="name" required minLength={3} maxLength={60} /></label>
+          <Radios name="crewkind" legend="What is it?" options={CREW_KINDS} value={kind} onChange={setKind} /><button className="btn" disabled={pending}>Create crew</button>
+        </form></details>
+      <ErrorText>{error}</ErrorText>
+    </div>
+  );
+}
+
+/** Marks updates as read once they've been on screen for a moment. */
+export function MarkRead() {
+  useEffect(() => { const t = setTimeout(() => { markRead(); }, 2500); return () => clearTimeout(t); }, []);
+  return null;
+}
+export function LogOut() {
+  const router = useRouter();
+  return <button type="button" className="btn btn-sm" onClick={async () => { await authClient.signOut(); router.push("/"); router.refresh(); }}>Log out</button>;
+}

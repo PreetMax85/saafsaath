@@ -1,0 +1,130 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { Send } from "lucide-react";
+import { cancelCleanup, checkIn, finishCleanup, joinCleanup, postMessage } from "@/app/actions";
+import { DISPOSAL, GEAR, type DisposalPlan, type Gear } from "@/domain/options";
+import { shoutoutLimit } from "@/domain/points";
+import { fmtTime } from "@/lib/format";
+import { Chips, ErrorText, Radios, ReportButton, useAct } from "./ui";
+
+export function JoinForm({ id, needed, approval }: { id: string; needed: Gear[]; approval: boolean }) {
+  const [bringing, setBringing] = useState<Gear[]>([]);
+  const { pending, error, run } = useAct();
+  return (
+    <div className="card space-y-4 p-5">
+      <Chips legend="Can you bring anything?" hint={needed.length ? `The host could use ${needed.map((g) => GEAR[g].toLowerCase()).join(", ")}.` : "It's fine to come with just yourself."} options={GEAR} value={bringing} onChange={setBringing} />
+      <button type="button" className="btn btn-go w-full text-lg" disabled={pending} onClick={() => run(() => joinCleanup(id, bringing))}>{pending ? "Joining…" : approval ? "Ask to join" : "Join this cleanup"}</button>
+      <p className="hint">{approval ? "You'll see the exact meeting point once the host says yes." : "You'll see the exact meeting point as soon as you join."}</p>
+      <ErrorText>{error}</ErrorText>
+    </div>
+  );
+}
+
+export function CheckInForm({ id }: { id: string }) {
+  const { pending, error, run, setError } = useAct();
+  const [finding, setFinding] = useState(false);
+  const [code, setCode] = useState("");
+  const byLocation = () => {
+    setFinding(true); setError("");
+    navigator.geolocation.getCurrentPosition(
+      (p) => { setFinding(false); run(() => checkIn(id, { lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy })); },
+      () => { setFinding(false); setError("We couldn't get your location. Ask the host for the code instead."); },
+      { enableHighAccuracy: true, timeout: 15_000 },
+    );
+  };
+  return (
+    <div className="card space-y-4 border-2 border-ink p-5">
+      <h2>Are you there?</h2>
+      <button type="button" className="btn btn-go w-full text-lg" disabled={pending || finding} onClick={byLocation}>{finding ? "Finding you…" : "Check in with my location"}</button>
+      <form className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); run(() => checkIn(id, { code })); }}>
+        <label className="flex-1"><span className="label">Or type the host&apos;s code</span><input className="field num text-xl tracking-widest" inputMode="numeric" autoComplete="off" pattern="\d{6}" maxLength={6} required value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} /></label>
+        <button className="btn" disabled={pending}>Check in</button>
+      </form>
+      <ErrorText>{error}</ErrorText>
+    </div>
+  );
+}
+
+export function FinishForm({ id, people, photoKinds }: { id: string; people: { userId: string; name: string }[]; photoKinds: { before: boolean; after: boolean } }) {
+  const { pending, error, run, setError } = useAct();
+  const [bags, setBags] = useState("");
+  const [weight, setWeight] = useState("");
+  const [disposal, setDisposal] = useState<DisposalPlan | null>(null);
+  const [recap, setRecap] = useState("");
+  const [shout, setShout] = useState<Record<string, string>>({});
+  const limit = shoutoutLimit(people.length + 1);
+  const missing = [!photoKinds.before && "a before photo", !photoKinds.after && "an after photo", people.length === 0 && "someone else checked in"].filter(Boolean);
+  return (
+    <div className="space-y-5">
+      {missing.length > 0 && <p className="rounded-xl bg-live-soft p-3">You can finish now, but it won&apos;t count towards rankings without {missing.join(" and ")}.</p>}
+      <div className="grid grid-cols-2 gap-3">
+        <label><span className="label">Bags filled</span><input className="field" type="number" inputMode="numeric" min={0} max={1000} value={bags} onChange={(e) => setBags(e.target.value)} /></label>
+        <label><span className="label">Weight in kg (optional)</span><input className="field" type="number" inputMode="decimal" min={0} step="0.5" value={weight} onChange={(e) => setWeight(e.target.value)} /></label>
+      </div>
+      <Radios name="disposal" legend="Where did the bags go?" options={DISPOSAL} value={disposal} onChange={setDisposal} />
+      {people.length > 0 && (
+        <fieldset className="space-y-2">
+          <legend className="label">Shout-out ({limit} at most, 5 points each)</legend>
+          {people.map((p) => (
+            <div key={p.userId}>
+              <label className="flex min-h-11 items-center gap-3"><input type="checkbox" className="size-5 accent-ink" checked={p.userId in shout} disabled={!(p.userId in shout) && Object.keys(shout).length >= limit} onChange={(e) => setShout((s) => { const n = { ...s }; if (e.target.checked) n[p.userId] = ""; else delete n[p.userId]; return n; })} />{p.name}</label>
+              {p.userId in shout && <input className="field" aria-label={`Why ${p.name}?`} placeholder="What did they do?" maxLength={120} value={shout[p.userId]} onChange={(e) => setShout((s) => ({ ...s, [p.userId]: e.target.value }))} />}
+            </div>
+          ))}
+        </fieldset>
+      )}
+      <label className="block"><span className="label">How did it go? (optional, public)</span><textarea className="field" rows={2} maxLength={500} value={recap} onChange={(e) => setRecap(e.target.value)} /></label>
+      <button type="button" className="btn btn-dark w-full text-lg" disabled={pending} onClick={() => {
+        if (bags === "") return setError("Enter how many bags you filled. Zero is fine.");
+        run(() => finishCleanup(id, { bags: Number(bags), weightKg: weight ? Number(weight) : null, disposal, recap, shoutouts: Object.entries(shout).map(([userId, reason]) => ({ userId, reason })) }));
+      }}>{pending ? "Saving…" : "Finish cleanup"}</button>
+      <ErrorText>{error}</ErrorText>
+    </div>
+  );
+}
+
+export function CancelForm({ id }: { id: string }) {
+  const { pending, error, run } = useAct();
+  const router = useRouter();
+  const [reason, setReason] = useState("");
+  return (
+    <details>
+      <summary className="link">Cancel this cleanup</summary>
+      <form className="mt-3 space-y-3" onSubmit={(e) => { e.preventDefault(); run(() => cancelCleanup(id, reason), () => router.refresh()); }}>
+        <label className="block"><span className="label">Tell people why</span><input className="field" required minLength={3} maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Heavy rain" /></label>
+        <button className="btn btn-bad" disabled={pending}>Cancel cleanup and tell everyone</button>
+        <ErrorText>{error}</ErrorText>
+      </form>
+    </details>
+  );
+}
+
+export function Chat({ id, meId, messages, open }: { id: string; meId: string; open: boolean; messages: { id: string; body: string; at: Date; userId: string; name: string }[] }) {
+  const { pending, error, run } = useAct();
+  const [body, setBody] = useState("");
+  return (
+    <section aria-label="Group chat">
+      <h2 className="mb-3">Group chat</h2>
+      {messages.length === 0 && <p className="hint">No messages yet. Say when you&apos;ll arrive.</p>}
+      <ul className="max-h-96 space-y-2 overflow-y-auto">
+        {messages.map((m) => (
+          <li key={m.id} className={`flex ${m.userId === meId ? "justify-end" : ""}`}>
+            <div className={`max-w-[85%] rounded-xl px-3 py-2 ${m.userId === meId ? "bg-vis-soft" : "card"}`}>
+              <p className="hint">{m.userId === meId ? "You" : m.name}, {fmtTime(m.at)}</p><p className="break-words">{m.body}</p>
+            </div>
+            {m.userId !== meId && <ReportButton compact type="message" id={m.id} />}
+          </li>
+        ))}
+      </ul>
+      {open && (
+        <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); run(() => postMessage(id, body), () => setBody("")); }}>
+          <input className="field" aria-label="Message" maxLength={500} required value={body} onChange={(e) => setBody(e.target.value)} placeholder="Message the group" />
+          <button className="btn" disabled={pending} aria-label="Send"><Send size={18} aria-hidden /></button>
+        </form>
+      )}
+      <ErrorText>{error}</ErrorText>
+    </section>
+  );
+}
