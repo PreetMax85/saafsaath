@@ -1,0 +1,51 @@
+import "server-only";
+import { cache } from "react";
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { betterAuth } from "better-auth";
+import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { nextCookies } from "better-auth/next-js";
+import { eq } from "drizzle-orm";
+import { getDb } from "@/db";
+import * as schema from "@/db/schema";
+
+async function build() {
+  const db = await getDb();
+  const google = process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET
+    ? { google: { clientId: process.env.GOOGLE_CLIENT_ID, clientSecret: process.env.GOOGLE_CLIENT_SECRET } }
+    : undefined;
+  if (process.env.NODE_ENV === "production" && !process.env.BETTER_AUTH_SECRET) {
+    throw new Error("BETTER_AUTH_SECRET is required in production.");
+  }
+  return betterAuth({
+    database: drizzleAdapter(db, { provider: "pg", schema }),
+    secret: process.env.BETTER_AUTH_SECRET ?? "local-development-only-secret-not-for-production",
+    baseURL: process.env.BETTER_AUTH_URL ?? "http://localhost:3000",
+    emailAndPassword: { enabled: true, minPasswordLength: 8 },
+    socialProviders: google,
+    rateLimit: { storage: "database" },
+    // role, suspendedAt and the rest are deliberately not accepted from sign-up input.
+    plugins: [nextCookies()],
+  });
+}
+
+const g = globalThis as unknown as { __auth?: ReturnType<typeof build> };
+export const getAuth = () => (g.__auth ??= build().catch((e) => { g.__auth = undefined; throw e; }));
+
+export type Viewer = typeof schema.user.$inferSelect;
+
+/** Reads the full row each request, so suspensions and role changes apply at once. */
+export const getViewer = cache(async (): Promise<Viewer | null> => {
+  const auth = await getAuth();
+  const s = await auth.api.getSession({ headers: await headers() });
+  if (!s) return null;
+  const db = await getDb();
+  const [row] = await db.select().from(schema.user).where(eq(schema.user.id, s.user.id));
+  return row ?? null;
+});
+
+export async function requireViewer(next: string): Promise<Viewer> {
+  const v = await getViewer();
+  if (!v) redirect(`/login?next=${encodeURIComponent(next)}`);
+  return v;
+}
