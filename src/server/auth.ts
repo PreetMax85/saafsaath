@@ -8,6 +8,7 @@ import { APIError } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
+import { siteUrl } from "@/lib/site-url";
 import * as schema from "@/db/schema";
 
 async function build() {
@@ -21,7 +22,8 @@ async function build() {
   return betterAuth({
     database: drizzleAdapter(db, { provider: "pg", schema }),
     secret: process.env.BETTER_AUTH_SECRET ?? "local-development-only-secret-not-for-production",
-    baseURL: process.env.BETTER_AUTH_URL ?? "http://localhost:3000",
+    baseURL: siteUrl(),
+    trustedOrigins: [process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL].filter(Boolean).map((h) => `https://${h}`),
     emailAndPassword: { enabled: true, minPasswordLength: 8 },
     socialProviders: google,
     rateLimit: { storage: "database" },

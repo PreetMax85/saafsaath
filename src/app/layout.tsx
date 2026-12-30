@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Nav } from "@/components/nav";
 import { getDb } from "@/db";
 import { BRAND } from "@/lib/brand";
+import { siteUrl } from "@/lib/site-url";
 import { getViewer } from "@/server/auth";
 import { unreadCount } from "@/server/community";
 import "./globals.css";
@@ -11,7 +12,7 @@ import "./globals.css";
 const anek = Anek_Devanagari({ subsets: ["latin", "devanagari"], axes: ["wdth"], variable: "--font-anek" });
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.BETTER_AUTH_URL ?? "http://localhost:3000"),
+  metadataBase: new URL(siteUrl()),
   title: { default: `${BRAND.name}: ${BRAND.tagline}`, template: `%s | ${BRAND.name}` },
   description: `See who's cleaning near you in ${BRAND.city} right now, and join them for an hour.`,
 };

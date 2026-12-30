@@ -6,10 +6,12 @@ import { BRAND } from "@/lib/brand";
 import { getViewer } from "@/server/auth";
 import { listOpen } from "@/server/cleanups";
 import { cityTotals, listSpots, myUpcoming } from "@/server/community";
+import { refreshDemo } from "@/server/demo";
 import { fmtWhen } from "@/lib/format";
 
 export default async function Home() {
   const [db, me] = [await getDb(), await getViewer()];
+  await refreshDemo(db);
   const [cleanups, spots, totals, mine] = await Promise.all([listOpen(db, me), listSpots(db), cityTotals(db), me ? myUpcoming(db, me) : []]);
   const next = mine[0];
   return (
