@@ -1,3 +1,4 @@
+import { PageHead } from "@/components/page-head";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -18,10 +19,11 @@ export default async function New({ searchParams }: PageProps<"/new">) {
   if (!me.safetyAcceptedAt) redirect(`/safety?next=${encodeURIComponent(here)}`);
   const spot = spotId ? await getSpot(await getDb(), me, spotId) : null;
   return (
+    <>
+    <PageHead title="Start a cleanup" width="max-w-xl">Just found a mess? <Link className="font-bold underline underline-offset-4" href="/spots/new">Report the spot</Link> instead.</PageHead>
     <div className="mx-auto max-w-xl px-4 py-6">
-      <h1 className="mb-1">Start a cleanup</h1>
-      <p className="hint mb-6">Just found a mess? <Link className="link" href="/spots/new">Report the spot</Link> instead.</p>
       <NewForm today={todayInIndia()} spot={spot && !spot.hazard && spot.status === "open" ? { id: spot.id, lat: spot.lat, lng: spot.lng, place: spot.place } : null} initialKind={kind} />
     </div>
+    </>
   );
 }

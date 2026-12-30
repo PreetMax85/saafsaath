@@ -5,6 +5,7 @@ import sharp from "sharp";
 import * as t from "../src/db/schema";
 import * as S from "../src/server/cleanups";
 import * as C from "../src/server/community";
+import { DEMO_FACES, streetPhoto } from "../src/lib/art";
 import type { Actor } from "../src/server/core";
 import { connect } from "./connect.ts";
 
@@ -21,7 +22,7 @@ if ((await db.select({ n: count() }).from(t.user))[0].n > 0) {
 
 const password = await hashPassword("demo-password");
 const add = async (key: string, name: string, homeArea: string | null, role: "member" | "moderator" = "member"): Promise<Actor> => {
-  const [u] = await db.insert(t.user).values({ id: `demo-${key}`, name, email: `${key}@demo.local`, homeArea, role, isDemo: true, safetyAcceptedAt: new Date() }).returning();
+  const [u] = await db.insert(t.user).values({ id: `demo-${key}`, name, email: `${key}@demo.local`, homeArea, role, image: DEMO_FACES[key], isDemo: true, safetyAcceptedAt: new Date() }).returning();
   await db.insert(t.account).values({ id: `acc-${key}`, accountId: u.id, providerId: "credential", userId: u.id, password });
   return u;
 };
@@ -35,9 +36,9 @@ const society = await C.createCrew(db, rohan, { name: "Hilltop Society (demo)", 
 for (const p of [kabir, tara, isha]) await C.setCrew(db, p, college);
 await C.setCrew(db, meera, society);
 
-// A different plain picture each time, since the app refuses reused photos.
+// Drawings stand in for photos. Each one differs, since the app refuses reused photos.
 let n = 0;
-const photo = () => { n++; return sharp({ create: { width: 800, height: 600, channels: 3, background: { r: 90 + n * 7, g: 130, b: 100 + n * 3 } } }).jpeg().toBuffer(); };
+const photo = (littered: boolean) => sharp(Buffer.from(streetPhoto(littered ? ++n : n, littered))).jpeg().toBuffer();
 
 const at = { kothrud: { lat: 18.5081, lng: 73.8089 }, baner: { lat: 18.5602, lng: 73.7889 }, viman: { lat: 18.5671, lng: 73.9152 }, shivaji: { lat: 18.5302, lng: 73.8461 }, aundh: { lat: 18.5571, lng: 73.8093 }, hadapsar: { lat: 18.4998, lng: 73.9362 }, sinhagad: { lat: 18.4771, lng: 73.8212 } };
 const min = 60_000, day = 24 * 60 * min, now = Date.now();
@@ -45,10 +46,10 @@ const form = (p: { lat: number; lng: number }, title: string, meetingPoint: stri
 
 async function past(daysAgo: number, host: Actor, others: Actor[], p: { lat: number; lng: number }, title: string, bags: number, recap: string) {
   const t0 = now - daysAgo * day, id = await S.createCleanup(db, host, "live", form(p, title, "Near the main gate"), new Date(t0));
-  await C.addPhoto(db, host, { cleanupId: id, kind: "before" }, await photo(), new Date(t0 + 2 * min));
+  await C.addPhoto(db, host, { cleanupId: id, kind: "before" }, await photo(true), new Date(t0 + 2 * min));
   const code = (await S.getCleanup(db, host, id, new Date(t0 + min)))!.checkinCode!;
   for (const o of others) { await S.joinCleanup(db, o, id, [], new Date(t0 + 3 * min)); await S.checkIn(db, o, id, code, new Date(t0 + 5 * min)); }
-  await C.addPhoto(db, host, { cleanupId: id, kind: "after" }, await photo(), new Date(t0 + 55 * min));
+  await C.addPhoto(db, host, { cleanupId: id, kind: "after" }, await photo(false), new Date(t0 + 55 * min));
   await S.finishCleanup(db, host, id, { bags, disposal: "collector", recap, shoutouts: others.length ? [{ userId: others[0].id, reason: "Carried the heaviest bags" }] : [] }, new Date(t0 + 58 * min));
 }
 await past(40, asha, [kabir, tara], at.kothrud, "Lane behind the market", 7, "Mostly wrappers and cups. Needs a bin.");

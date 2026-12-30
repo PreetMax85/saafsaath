@@ -49,7 +49,7 @@ export function Chips<K extends string>({ options, value, onChange, legend, hint
   );
 }
 
-export function Radios<K extends string>({ options, value, onChange, legend, name }: { options: Record<K, string>; value: K | null; onChange: (v: K) => void; legend: string; name: string }) {
+export function Radios<K extends string>({ options, value, onChange, legend, name }: { options: Partial<Record<K, string>>; value: K | null; onChange: (v: K) => void; legend: string; name: string }) {
   return (
     <fieldset>
       <legend className="label">{legend}</legend>

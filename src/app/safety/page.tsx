@@ -1,3 +1,4 @@
+import { PageHead } from "@/components/page-head";
 import type { Metadata } from "next";
 import { SafetyForm } from "@/components/safety-form";
 import { safeNext } from "@/lib/format";
@@ -18,13 +19,14 @@ export default async function Safety({ searchParams }: PageProps<"/safety">) {
   const next = safeNext((await searchParams).next);
   const me = await getViewer();
   return (
-    <div className="mx-auto max-w-xl px-4 py-8">
-      <h1>Before you clean</h1>
-      <p className="mt-2 text-lg">Two minutes now can save a hospital visit later.</p>
-      <dl className="my-6 divide-y divide-line border-y border-line">{rules.map(([t, d]) => <div key={t} className="py-4"><dt className="text-lg font-bold">{t}</dt><dd>{d}</dd></div>)}</dl>
+    <>
+    <PageHead title="Before you clean" width="max-w-xl">Two minutes now can save a hospital visit later.</PageHead>
+    <div className="mx-auto max-w-xl px-4 py-6">
+      <dl className="mb-6 divide-y divide-line">{rules.map(([t, d]) => <div key={t} className="py-4"><dt className="text-lg font-bold">{t}</dt><dd>{d}</dd></div>)}</dl>
       <p className="mb-6 rounded-xl bg-live-soft p-4 text-lg">In an emergency, <a className="link" href="tel:112">call 112</a>.</p>
       {me && !me.safetyAcceptedAt && <SafetyForm next={next} />}
       {me?.safetyAcceptedAt && <p className="hint">You&apos;ve agreed to these rules.</p>}
     </div>
+    </>
   );
 }

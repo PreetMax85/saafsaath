@@ -1,115 +1,136 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
-import { X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ChevronUp, LocateFixed, Plus, X } from "lucide-react";
+import { Avatar } from "./avatar";
 import { MapView, type Pin } from "./map";
 import { GEAR, type Gear } from "@/domain/options";
 import { distanceM } from "@/domain/geo";
-import { fmtTime, fmtWhen, plural } from "@/lib/format";
+import { fmtShort, fmtTime, fmtWhen, plural } from "@/lib/format";
 import type { CleanupCard } from "@/server/cleanups";
 
-type Spot = { id: string; lat: number; lng: number; area: string; place: string; size: string; hazard: boolean };
+export type Spot = { id: string; lat: number; lng: number; area: string; place: string; size: string; hazard: boolean };
+type Point = { lat: number; lng: number };
 type Filter = "all" | "live" | "drive" | "spots";
+const FAR = 3000;
 
-export function Explore({ cleanups, spots, tall }: { cleanups: CleanupCard[]; spots: Spot[]; tall?: boolean }) {
-  const [filter, setFilter] = useState<Filter>("all");
+const byTime = (a: CleanupCard, b: CleanupCard) => Number(b.phase === "active") - Number(a.phase === "active") || a.startsAt.localeCompare(b.startsAt);
+const km = (m: number) => `${(m / 1000).toFixed(1)} km away`;
+
+export const pinsFor = (cleanups: CleanupCard[], spots: Spot[]): Pin[] => [
+  ...spots.map((s) => ({ id: s.id, lat: s.lat, lng: s.lng, type: s.hazard ? "hazard" as const : "spot" as const, label: `Needs cleaning: ${s.place}` })),
+  ...cleanups.map((c) => ({
+    id: c.id, lat: c.lat, lng: c.lng, type: c.phase === "active" ? "live" as const : "drive" as const, face: c.hostFace, name: c.hostName,
+    label: `${c.title}, ${plural(c.going, "person", "people")} going`, tag: c.phase === "active" ? "On now" : fmtShort(c.startsAt),
+  })),
+];
+
+/** The logged-in home: a full-screen map with the closest cleanup in a sheet at the bottom. */
+export function MapHome({ cleanups, spots }: { cleanups: CleanupCard[]; spots: Spot[] }) {
   const [selected, setSelected] = useState<string | null>(null);
-  const [near, setNear] = useState<{ lat: number; lng: number } | null>(null);
+  const [near, setNear] = useState<Point | null>(null);
+  const [open, setOpen] = useState(false);
+  const [filter, setFilter] = useState<Filter>("all");
   const [locError, setLocError] = useState("");
 
-  const shown = useMemo(() => {
-    const list = cleanups.filter((c) => filter === "all" || (filter === "live" ? c.phase === "active" : filter === "drive" ? c.phase !== "active" : false));
-    if (near) return [...list].sort((a, b) => distanceM(near, a) - distanceM(near, b));
-    return [...list].sort((a, b) => Number(b.phase === "active") - Number(a.phase === "active") || a.startsAt.localeCompare(b.startsAt));
-  }, [cleanups, filter, near]);
-  const spotList = filter === "all" || filter === "spots" ? spots : [];
-
-  const pins: Pin[] = [
-    ...spotList.map((s) => ({ id: s.id, lat: s.lat, lng: s.lng, type: s.hazard ? "hazard" as const : "spot" as const, label: `Needs cleaning: ${s.place}` })),
-    ...shown.map((c) => ({ id: c.id, lat: c.lat, lng: c.lng, type: c.phase === "active" ? "live" as const : "drive" as const, label: `${c.title}, ${plural(c.going, "person", "people")} going`, count: c.going })),
-  ];
-  const select = (id: string) => {
-    setSelected(id);
-    // Phones show the choice in a card over the map. Only the desktop list scrolls to it.
-    if (matchMedia("(width >= 64rem)").matches) document.getElementById(`item-${id}`)?.scrollIntoView({ block: "nearest" });
-  };
-  const pickedCleanup = shown.find((c) => c.id === selected), pickedSpot = spotList.find((s) => s.id === selected);
-  const sortNear = () => {
+  const locate = useCallback((ask: boolean) => {
     setLocError("");
-    navigator.geolocation.getCurrentPosition((p) => setNear({ lat: p.coords.latitude, lng: p.coords.longitude }), () => setLocError("We couldn't get your location."), { timeout: 10_000 });
-  };
-  const filters: [Filter, string][] = [["all", "Everything"], ["live", "Happening now"], ["drive", "Planned"], ["spots", "Needs cleaning"]];
+    navigator.geolocation.getCurrentPosition((p) => setNear({ lat: p.coords.latitude, lng: p.coords.longitude }),
+      () => ask && setLocError("We couldn't get your location. Allow location access and try again."), { timeout: 10_000 });
+  }, []);
+  // Someone who already allowed location sees what's close straight away. Nobody gets a surprise prompt.
+  useEffect(() => { navigator.permissions?.query({ name: "geolocation" }).then((s) => { if (s.state === "granted") locate(false); }).catch(() => {}); }, [locate]);
+
+  const sorted = useMemo(() => [...cleanups].sort((a, b) => near ? distanceM(near, a) - distanceM(near, b) : byTime(a, b)), [cleanups, near]);
+  const shown = sorted.filter((c) => filter === "all" || (filter === "live" ? c.phase === "active" : filter === "drive" && c.phase !== "active"));
+  const spotList = filter === "all" || filter === "spots" ? (near ? [...spots].sort((a, b) => distanceM(near, a) - distanceM(near, b)) : spots) : [];
+  const spot = spots.find((s) => s.id === selected);
+  const pick = sorted.find((c) => c.id === selected) ?? sorted.find((c) => c.mine && ["active", "due"].includes(c.phase)) ?? sorted[0];
+  const away = (p: Point) => near ? distanceM(near, p) : null;
+  const nothingClose = !!near && !selected && !!pick && !pick.mine && distanceM(near, pick) > FAR;
+  const select = (id: string) => { setSelected(id); setOpen(false); };
 
   return (
-    <div className="lg:grid lg:grid-cols-[430px_1fr]">
-      <MapView pins={pins} selected={selected} onSelect={select} fit className={`${tall ? "h-[56dvh]" : "h-[44dvh]"} min-h-64 lg:sticky lg:top-0 lg:order-2 lg:h-[calc(100dvh-68px)]`} />
-      {(pickedCleanup || pickedSpot) && (
-        <div role="status" className="fixed inset-x-3 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-10 rounded-[14px] shadow-[0_4px_24px_rgb(0_0_0/.3)] sm:bottom-3 lg:hidden">
-          {pickedCleanup ? <Card c={pickedCleanup} on away={near ? distanceM(near, pickedCleanup) : null} /> : pickedSpot && <SpotCard s={pickedSpot} on />}
-          <button type="button" onClick={() => setSelected(null)} aria-label="Close" className="absolute right-1 top-1 grid size-11 place-items-center"><X size={20} aria-hidden /></button>
+    <div className="fixed inset-x-0 top-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] sm:bottom-0">
+      <MapView pins={pinsFor(cleanups, spots)} selected={selected} onSelect={select} you={near} fit full className="size-full" />
+      <div className={`pointer-events-none absolute inset-x-0 bottom-0 z-10 flex flex-col sm:inset-x-auto sm:bottom-4 sm:left-4 sm:top-22 sm:w-[400px] ${open ? "top-20" : "max-h-[75%] sm:max-h-none"}`}>
+        <div className="mb-2 flex items-end justify-between px-3 sm:order-2 sm:mb-0 sm:mt-2 sm:px-0">
+          <p className="pointer-events-auto rounded-md bg-white/85 px-2 pt-0.5 text-[min(.75rem,15px)]"><a href="https://openfreemap.org">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/">OpenMapTiles</a>, <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a></p>
+          <button type="button" onClick={() => locate(true)} aria-label="Show what's near me" className="pointer-events-auto grid size-12 place-items-center rounded-full bg-white shadow-[0_4px_14px_rgb(10_42_94/.3)]"><LocateFixed size={24} aria-hidden /></button>
         </div>
-      )}
-      <section className="p-4 lg:max-h-[calc(100dvh-68px)] lg:overflow-y-auto" aria-label="Cleanups">
-        <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-3" role="group" aria-label="Filter">
-          {filters.map(([k, label]) => <button key={k} type="button" aria-pressed={filter === k} onClick={() => setFilter(k)} className={`chip shrink-0 ${filter === k ? "!border-ink !bg-ink text-white" : ""}`}>{label}</button>)}
-        </div>
-        {!near ? <button type="button" className="link mb-3" onClick={sortNear}>Show nearest first</button> : <p className="hint mb-3">Nearest first</p>}
-        {locError && <p role="alert" className="mb-3">{locError}</p>}
-        <ul className="space-y-3">
-          {shown.map((c) => (
-            <li key={c.id} id={`item-${c.id}`}><Card c={c} on={selected === c.id} away={near ? distanceM(near, c) : null} /></li>
-          ))}
-        </ul>
-        {filter !== "spots" && shown.length === 0 && (
-          <div className="card p-5">
-            <h2>Nobody&apos;s out {filter === "live" ? "right now" : "yet"}</h2>
-            <p className="mt-1">Someone has to go first. Start one where you are and share the link with friends.</p>
-            <Link href="/new" className="btn btn-go mt-4">Start a cleanup</Link>
+        <section aria-label="Cleanups" className="pointer-events-auto flex min-h-0 flex-col overflow-hidden rounded-t-[26px] bg-white shadow-[0_-6px_30px_rgb(10_42_94/.22)] sm:rounded-[26px]">
+          <div className="min-h-0 overflow-y-auto overscroll-contain px-5 pb-4 pt-4">
+            {locError && <p role="alert" className="mb-3 rounded-xl bg-live-soft p-3">{locError}</p>}
+            <div className={open ? "hidden sm:block" : ""}>
+              {spot ? (
+                <>
+                  <div className="flex items-start justify-between gap-3"><h1 className="!text-[1.75rem]">{spot.hazard ? "Danger here" : "This spot needs cleaning"}</h1><Close onClick={() => setSelected(null)} /></div>
+                  <p className="mt-2 text-lg font-bold leading-snug">{spot.place}</p><p className="hint">{spot.area}{near && `, ${km(away(spot)!)}`}</p>
+                  <Link href={spot.hazard ? `/spots/${spot.id}` : `/new?spot=${spot.id}`} className="btn btn-go mt-4 w-full">{spot.hazard ? "See details" : "Clean it now"}</Link>
+                  {!spot.hazard && <Link href={`/spots/${spot.id}`} className="link mt-1 flex min-h-11 items-center justify-center">See details</Link>}
+                </>
+              ) : pick ? (
+                <>
+                  <div className="flex items-start justify-between gap-3"><h1 className="!text-[1.75rem]">{nothingClose ? "Nobody's out near you yet" : pick.mine ? "You're in this one" : `${pick.hostName} ${pick.phase === "active" ? "is cleaning now" : "is planning a cleanup"}`}</h1>{selected && <Close onClick={() => setSelected(null)} />}</div>
+                  {nothingClose && <><Link href="/new" className="btn btn-go mt-3 w-full">Start one here</Link><p className="mt-4 font-bold">The closest one</p></>}
+                  <Link href={`/c/${pick.id}`} className="mt-3 flex items-center gap-3.5"><Avatar name={pick.hostName} face={pick.hostFace} size={60} />
+                    <span className="min-w-0 leading-snug"><strong className="block text-lg">{pick.title}</strong><span className="hint block">{pick.area}{near && `, ${km(away(pick)!)}`}</span><When c={pick} /></span></Link>
+                  {!nothingClose && <Link href={`/c/${pick.id}`} className="btn btn-go mt-4 w-full">{pick.mine ? "Open cleanup" : `Join ${pick.hostName}`}</Link>}
+                </>
+              ) : <><h1 className="!text-[1.75rem]">Nobody&apos;s out yet</h1><p className="mt-1">Someone has to go first. Start one where you are and send friends the link.</p><Link href="/new" className="btn btn-go mt-4 w-full">Start a cleanup</Link></>}
+            </div>
+            <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="link mx-auto flex min-h-11 items-center gap-1 sm:hidden"><ChevronUp size={20} className={open ? "rotate-180" : ""} aria-hidden />{open ? "Back to the map" : `See all ${cleanups.length + spots.length} on the map`}</button>
+            <div className={open ? "" : "hidden sm:mt-5 sm:block"}>
+              <div className="-mx-5 flex gap-2 overflow-x-auto px-5 pb-3 pt-1" role="group" aria-label="Filter">
+                {([["all", "All"], ["live", "On now"], ["drive", "Planned"], ["spots", "Needs cleaning"]] as [Filter, string][]).map(([k, l]) => <button key={k} type="button" aria-pressed={filter === k} onClick={() => setFilter(k)} className={`chip shrink-0 ${filter === k ? "chip-on" : ""}`}>{l}</button>)}
+              </div>
+              <ul className="space-y-2.5">{shown.map((c) => <li key={c.id}><CleanupRow c={c} away={away(c)} /></li>)}</ul>
+              {filter !== "spots" && !shown.length && <p className="card p-4">Nobody here yet. <Link className="link" href="/new">Start a cleanup</Link></p>}
+              {spotList.length > 0 && <><h2 className="mb-2 mt-6">Needs cleaning</h2><ul className="space-y-2.5">{spotList.map((s) => <li key={s.id}><SpotRow s={s} away={away(s)} /></li>)}</ul></>}
+              {filter === "spots" && !spotList.length && <p className="card p-4">No reported spots at the moment.</p>}
+              <Link href="/spots/new" className="btn mt-4 w-full"><Plus size={20} aria-hidden /> Report a dirty spot</Link>
+            </div>
           </div>
-        )}
-        {spotList.length > 0 && (
-          <>
-            <h2 className="mb-2 mt-7">Needs cleaning</h2>
-            <ul className="space-y-2">
-              {spotList.map((s) => (
-                <li key={s.id} id={`item-${s.id}`}>
-                  <SpotCard s={s} on={selected === s.id} />
-                </li>
-              ))}
-            </ul>
-          </>
-        )}
-        {filter === "spots" && spotList.length === 0 && <p className="card p-5">No reported spots at the moment.</p>}
-        <Link href="/spots/new" className="btn mt-4 w-full">Report a dirty spot</Link>
-      </section>
+        </section>
+      </div>
     </div>
   );
 }
 
-function Card({ c, on, away }: { c: CleanupCard; on: boolean; away: number | null }) {
-  const live = c.phase === "active";
-  const left = c.capacity - c.going;
+const Close = ({ onClick }: { onClick: () => void }) => <button type="button" aria-label="Close" onClick={onClick} className="-mr-2 -mt-2 grid size-11 shrink-0 place-items-center rounded-full hover:bg-card"><X size={22} aria-hidden /></button>;
+
+function When({ c }: { c: CleanupCard }) {
+  const left = c.capacity - c.going, room = left > 0 ? `${plural(left, "place")} left` : "full";
+  return <span className={`block font-bold ${c.phase === "active" ? "text-live" : ""}`}>{c.phase === "active" ? `On until ${fmtTime(c.endsAt)}` : fmtWhen(c.startsAt)}, {room}</span>;
+}
+
+export function CleanupRow({ c, away = null }: { c: CleanupCard; away?: number | null }) {
   return (
-    <Link href={`/c/${c.id}`} className={`card block p-4 hover:border-ink pr-11 ${on ? "!border-ink outline-2 outline-ink" : ""}`}>
-      <span className="flex items-center gap-2 font-semibold">
-        {live ? <><span className="pulse size-2.5 rounded-full bg-live" aria-hidden /><span className="text-live">Cleaning now, until {fmtTime(c.endsAt)}</span></> : fmtWhen(c.startsAt)}
-      </span>
-      <span className="mt-1 block text-xl font-bold leading-tight [font-stretch:85%]">{c.title}</span>
-      <span className="hint mt-1 block">{c.area}{away !== null && `, about ${(away / 1000).toFixed(1)} km away`}. Host: {c.hostName}{c.hostDone > 0 && ` (${plural(c.hostDone, "verified cleanup")})`}</span>
-      <span className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-        <strong>{c.going} going</strong>
-        <span className="hint">{left > 0 ? `${plural(left, "place")} left` : "Full"}</span>
-        {c.mine && <span className="rounded bg-vis px-2 font-semibold">You&apos;re in this</span>}
-      </span>
-      {c.gearNeeded.length > 0 && <span className="hint mt-1 block">Could use: {c.gearNeeded.map((g) => GEAR[g as Gear].toLowerCase()).join(", ")}</span>}
+    <Link href={`/c/${c.id}`} className="card flex items-center gap-3.5 p-3.5 hover:bg-[#dfe9fb]">
+      <Avatar name={c.hostName} face={c.hostFace} size={50} />
+      <span className="min-w-0 flex-1 leading-snug"><strong className="block text-lg leading-tight">{c.title}</strong><span className="hint block">{c.hostName}, {c.area}{away !== null && `, ${km(away)}`}</span><When c={c} />
+        {c.gearNeeded.length > 0 && <span className="hint block">Bring: {c.gearNeeded.map((g) => GEAR[g as Gear].toLowerCase()).join(", ")}</span>}</span>
+      <span className="link shrink-0">{c.mine ? "Open" : c.capacity > c.going ? "Join" : "See"}</span>
     </Link>
   );
 }
 
-const SpotCard = ({ s, on }: { s: Spot; on: boolean }) => (
-  <Link href={`/spots/${s.id}`} className={`card flex items-center gap-4 p-3 pl-5 pr-11 hover:border-ink ${on ? "!border-ink outline-2 outline-ink" : ""}`}>
+export const SpotRow = ({ s, away = null }: { s: Spot; away?: number | null }) => (
+  <Link href={`/spots/${s.id}`} className="card flex items-center gap-4 p-3.5 pl-5 hover:bg-[#dfe9fb]">
     <span className={`pin pin-spot shrink-0 ${s.hazard ? "pin-hazard" : ""}`} aria-hidden />
-    <span><span className="block font-semibold leading-snug">{s.place}</span><span className="hint">{s.area}. {s.hazard ? "Hazard, don't touch" : `${s.size[0].toUpperCase()}${s.size.slice(1)} job`}</span></span>
+    <span className="leading-snug"><strong className="block">{s.place}</strong><span className="hint">{s.area}{away !== null && `, ${km(away)}`}. {s.hazard ? "Hazard, don't touch" : `${s.size[0].toUpperCase()}${s.size.slice(1)} job`}</span></span>
   </Link>
 );
+
+/** The map on the logged-out page. Tapping a pin opens that place. */
+export function PosterMap({ cleanups, spots }: { cleanups: CleanupCard[]; spots: Spot[] }) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const c = cleanups.find((x) => x.id === selected), s = spots.find((x) => x.id === selected);
+  return (
+    <div>
+      <MapView pins={pinsFor(cleanups, spots)} selected={selected} onSelect={setSelected} fit className="h-[440px] rounded-[22px] lg:h-[560px]" />
+      <div role="status" className="mt-3 min-h-24">{c ? <CleanupRow c={c} /> : s ? <SpotRow s={s} /> : <p className="hint">Tap a pin to see it here. Pins show the rough area. You get the exact place once you&apos;re in the group.</p>}</div>
+    </div>
+  );
+}

@@ -1,9 +1,10 @@
+import { faceOf } from "@/lib/art";
 import { and, asc, count, desc, eq, gt, gte, inArray, isNull, sql } from "drizzle-orm";
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import type { DB } from "@/db";
 import {
-  cleanups, crewMembers, crews, messages, participants, photos, pointEvents, spots, user,
+  cleanups, crewMembers, crews, messages, notifications, participants, photos, pointEvents, spots, user,
   type ParticipantStatus,
 } from "@/db/schema";
 import { areaFor, coarsen, distanceM } from "@/domain/geo";
@@ -29,7 +30,7 @@ const base = z.object({
   note: z.string().trim().max(1000).default(""),
   focus: z.array(z.enum(keysOf(FOCUS))).min(1, "Pick what you're cleaning."),
   gearNeeded: z.array(z.enum(keysOf(GEAR))).default([]),
-  capacity: z.number().int().min(2, "Leave room for at least one other person.").max(500),
+  capacity: z.number().int().min(1, "Leave room for at least one other person.").max(500),
   needsApproval: z.boolean(),
   spotId: z.string().optional(),
 });
@@ -186,6 +187,7 @@ export async function removePerson(db: DB, me: Actor, id: string, userId: string
     if (c.status === "done") throw new UserError("This cleanup is already finished.");
     if (!(await partOf(tx, id, userId))) throw new UserError("That person isn't in this cleanup.");
     await setPart(tx, id, userId, { status: "removed" });
+    await notify(tx, [userId], `The host took you off “${c.title}”. Please don't go to the meeting point.`, `/c/${id}`);
   });
 }
 
@@ -248,6 +250,19 @@ export async function checkOut(db: DB, me: Actor, id: string, now = new Date()) 
     if (c.hostId === me.id) throw new UserError("As the host, finish the cleanup instead.");
     if ((await partOf(tx, id, me.id))?.status !== "here") throw new UserError("You haven't checked in.");
     await setPart(tx, id, me.id, { status: "left", checkedOutAt: now });
+  });
+}
+
+/** Undoes a mis-tap or a water break. The time away doesn't count. */
+export async function comeBack(db: DB, me: Actor, id: string, now = new Date()) {
+  assertCanAct(me);
+  return db.transaction(async (tx) => {
+    const c = await lock(tx, id);
+    if (phaseOf(c, now) !== "active") throw new UserError("This cleanup has ended.");
+    const p = await partOf(tx, id, me.id);
+    if (p?.status !== "left" || !p.checkedInAt || !p.checkedOutAt) throw new UserError("You haven't left this cleanup.");
+    await assertNowhereElse(tx, me.id, id, now);
+    await setPart(tx, id, me.id, { status: "here", checkedInAt: new Date(+p.checkedInAt + (+now - +p.checkedOutAt)), checkedOutAt: null });
   });
 }
 
@@ -328,6 +343,11 @@ export async function postMessage(db: DB, me: Actor, id: string, raw: unknown, n
     .where(and(eq(messages.userId, me.id), gte(messages.createdAt, new Date(+now - 60_000))));
   if (n >= 10) throw new UserError("You're posting very quickly. Wait a moment.");
   await db.insert(messages).values({ id: newId(), cleanupId: id, userId: me.id, body, createdAt: now });
+  // One unread update per cleanup, so a busy chat doesn't bury everything else.
+  const href = `/c/${id}#chat`;
+  const group = await db.select({ id: participants.userId }).from(participants).where(and(eq(participants.cleanupId, id), inArray(participants.status, IN_GROUP)));
+  const told = await db.select({ id: notifications.userId }).from(notifications).where(and(eq(notifications.href, href), isNull(notifications.readAt)));
+  await notify(db, group.map((g) => g.id).filter((g) => g !== me.id && !told.some((t) => t.id === g)), `New messages in “${c.title}”.`, href);
 }
 
 /* ---------- reading ---------- */
@@ -335,7 +355,7 @@ export async function postMessage(db: DB, me: Actor, id: string, raw: unknown, n
 export type CleanupCard = {
   id: string; kind: "live" | "drive"; phase: Phase; title: string; area: string; lat: number; lng: number;
   startsAt: string; endsAt: string; going: number; capacity: number; gearNeeded: string[]; focus: string[];
-  hostName: string; hostDone: number; mine: boolean;
+  hostName: string; hostFace: string | null; hostDone: number; mine: boolean;
 };
 
 const firstName = (n: string) => n.split(" ")[0];
@@ -344,7 +364,7 @@ const firstName = (n: string) => n.split(" ")[0];
 const cardFields = {
   id: cleanups.id, kind: cleanups.kind, status: cleanups.status, title: cleanups.title, area: cleanups.area,
   lat: cleanups.publicLat, lng: cleanups.publicLng, startsAt: cleanups.startsAt, endsAt: cleanups.endsAt,
-  capacity: cleanups.capacity, gearNeeded: cleanups.gearNeeded, focus: cleanups.focus, hostName: user.name, hostId: cleanups.hostId,
+  capacity: cleanups.capacity, gearNeeded: cleanups.gearNeeded, focus: cleanups.focus, hostName: user.name, hostFace: user.image, hostId: cleanups.hostId,
   going: sql<number>`(select count(*)::int from participants p where p.cleanup_id = ${cleanups.id} and p.status in ('joined','here'))`,
   hostDone: sql<number>`(select count(*)::int from cleanups h where h.host_id = ${cleanups.hostId} and h.verified)`,
 };
@@ -358,17 +378,17 @@ export async function listOpen(db: DB, viewer: Actor | null, now = new Date()): 
   const rows = await db.select(cardFields).from(cleanups).innerJoin(user, eq(user.id, cleanups.hostId))
     .where(and(inArray(cleanups.status, ["open", "active"]), gt(cleanups.endsAt, now), isNull(cleanups.hiddenAt), isNull(user.suspendedAt)))
     .orderBy(asc(cleanups.startsAt)).limit(200);
-  return rows.filter((r) => !blocked.has(r.hostId)).map(({ status, hostId, ...r }) => {
+  return rows.filter((r) => !blocked.has(r.hostId) && (r.capacity > 1 || mine.has(r.id))).map(({ status, hostId, ...r }) => {
     void hostId;
     return {
-      ...r, hostName: firstName(r.hostName), phase: phaseOf({ status, startsAt: r.startsAt, endsAt: r.endsAt }, now),
+      ...r, hostName: firstName(r.hostName), hostFace: faceOf(r.hostFace), phase: phaseOf({ status, startsAt: r.startsAt, endsAt: r.endsAt }, now),
       startsAt: r.startsAt.toISOString(), endsAt: r.endsAt.toISOString(), mine: mine.has(r.id),
     };
   });
 }
 
 export async function getCleanup(db: DB, viewer: Actor | null, id: string, now = new Date()) {
-  const [row] = await db.select({ c: cleanups, host: { id: user.id, name: user.name } })
+  const [row] = await db.select({ c: cleanups, host: { id: user.id, name: user.name, image: user.image } })
     .from(cleanups).innerJoin(user, eq(user.id, cleanups.hostId)).where(eq(cleanups.id, id));
   if (!row) return null;
   const { c, host } = row;
@@ -377,18 +397,21 @@ export async function getCleanup(db: DB, viewer: Actor | null, id: string, now =
   if (c.hiddenAt && !isMod) return null;
   if (viewer && !isMod && !isHost && await isBlockedBetween(db, viewer.id, c.hostId)) return null;
 
-  const all = await db.select({
-    userId: participants.userId, name: user.name, status: participants.status, bringing: participants.bringing,
+  const all = (await db.select({
+    userId: participants.userId, name: user.name, face: user.image, status: participants.status, bringing: participants.bringing,
     checkedInAt: participants.checkedInAt, checkedOutAt: participants.checkedOutAt, checkinMethod: participants.checkinMethod, shoutout: participants.shoutout, crew: crews.name,
   }).from(participants).innerJoin(user, eq(user.id, participants.userId))
     .leftJoin(crewMembers, eq(crewMembers.userId, user.id)).leftJoin(crews, eq(crews.id, crewMembers.crewId))
-    .where(eq(participants.cleanupId, id)).orderBy(asc(participants.joinedAt));
+    .where(eq(participants.cleanupId, id)).orderBy(asc(participants.joinedAt))).map((p) => ({ ...p, face: faceOf(p.face) }));
   const mine = all.find((p) => p.userId === viewer?.id);
   const inGroup = !!viewer && !viewer.suspendedAt && !!mine && IN_GROUP.includes(mine.status);
   const phase = phaseOf(c, now);
   const people = all.filter((p) => IN_GROUP.includes(p.status));
   const canSeeExact = inGroup || isMod;
 
+  const started = c.startedAt ?? c.startsAt;
+  const minutesOf = (p: { checkedInAt: Date | null; checkedOutAt: Date | null }) => p.checkedInAt
+    ? Math.max(0, Math.floor((Math.min(+(p.checkedOutAt ?? now), +c.endsAt) - Math.max(+p.checkedInAt, +started)) / 60_000)) : 0;
   const pics = await db.select({ id: photos.id, kind: photos.kind }).from(photos)
     .where(eq(photos.cleanupId, id)).orderBy(asc(photos.createdAt));
   const chat = inGroup || isMod
@@ -405,7 +428,7 @@ export async function getCleanup(db: DB, viewer: Actor | null, id: string, now =
     startsAt: c.startsAt, endsAt: c.endsAt, startedAt: c.startedAt, capacity: c.capacity, needsApproval: c.needsApproval,
     bags: c.bags, weightKg: c.weightKg, disposal: c.disposal, recap: c.recap, verified: c.verified, cancelReason: c.cancelReason,
     // Logged-out visitors can't follow a named person from cleanup to cleanup.
-    host: { id: viewer ? host.id : null, name: viewer ? host.name : firstName(host.name), done: hostDone }, isHost, inGroup, myStatus: mine?.status ?? null,
+    host: { id: viewer ? host.id : null, name: viewer ? host.name : firstName(host.name), face: faceOf(host.image), done: hostDone }, isHost, inGroup, myStatus: mine?.status ?? null,
     approx: { lat: c.publicLat, lng: c.publicLng },
     exact: canSeeExact ? { lat: c.lat, lng: c.lng, meetingPoint: c.meetingPoint } : null,
     checkinCode: isHost && phase === "active" ? c.checkinCode : null,
@@ -415,6 +438,9 @@ export async function getCleanup(db: DB, viewer: Actor | null, id: string, now =
     people: canSeeExact ? people : [],
     requests: isHost ? all.filter((p) => p.status === "pending") : [],
     photos: phase === "done" || canSeeExact ? pics : [],
+    myMinutes: mine?.checkedInAt ? minutesOf(mine) : null,
+    /** People whose presence is proven and who stayed long enough. Two are needed for a verified cleanup. */
+    stayed: people.filter((p) => (p.userId === c.hostId || p.checkinMethod === "code") && minutesOf(p) >= RULES.minMinutes).length,
     photoKinds: { before: pics.some((p) => p.kind === "before"), after: pics.some((p) => p.kind === "after") },
     chat: chat.reverse(), award: award ?? null,
   };

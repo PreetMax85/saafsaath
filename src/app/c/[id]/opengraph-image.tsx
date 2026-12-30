@@ -13,12 +13,12 @@ export default async function OgImage({ params }: { params: Promise<{ id: string
   const c = await getCleanup(await getDb(), null, (await params).id);
   const done = c?.phase === "done";
   return new ImageResponse(
-    <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", background: "#17211c", color: "#fff" }}>
-      <div style={{ height: 14, background: "#d8f23a" }} /><div style={{ height: 28, background: "#c3ccc6" }} /><div style={{ height: 14, background: "#d8f23a" }} />
+    <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", background: "#ffc21a", color: "#0a2a5e" }}>
       <div style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", flex: 1, padding: 64 }}>
         <div style={{ display: "flex", fontSize: 36 }}>{c ? `${c.area}, ${done ? "done" : c.phase === "active" ? "happening now" : fmtWhen(c.startsAt)}` : BRAND.city}</div>
-        <div style={{ display: "flex", fontSize: 84, lineHeight: 1.05, color: done ? "#d8f23a" : "#fff" }}>{!c ? BRAND.tagline : done ? `${plural(c.bags ?? 0, "bag")} off the street` : c.title}</div>
-        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 36 }}><span>{c ? `${plural(c.going, "person", "people")} ${done ? "came" : "going"}` : ""}</span><span style={{ color: "#d8f23a" }}>{BRAND.name}</span></div>
+        <div style={{ display: "flex", fontSize: 84, lineHeight: 1.05, fontWeight: 700 }}>{!c ? BRAND.tagline : done ? `${plural(c.bags ?? 0, "bag")} off the street` : c.title}</div>
+        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 36 }}><span>{c ? `${plural(c.going, "person", "people")} ${done ? "came" : "going"}` : ""}</span><span>{BRAND.name}</span></div>
       </div>
+      <div style={{ display: "flex", height: 40 }}>{Array.from({ length: 15 }, (_, i) => <div key={i} style={{ width: 80, background: i % 2 ? "#fff" : "#d92d20" }} />)}</div>
     </div>, size);
 }

@@ -17,7 +17,9 @@ const run = Date.now().toString(36);
     return page;
   };
   const signUp = async (p, name) => {
-    await p.getByRole("button", { name: "Create an account" }).click();
+    // Coming from a cleanup, the form already opens on sign-up.
+    await p.getByRole("button", { name: /^(Create an account|Create account)$/ }).first().waitFor();
+    if (await p.getByRole("button", { name: "Create an account" }).isVisible()) await p.getByRole("button", { name: "Create an account" }).click();
     await p.getByLabel("Your name").fill(name);
     await p.getByLabel("Email").fill(`${name.toLowerCase()}-${run}@example.com`);
     await p.getByLabel("Password").fill("a-long-password");
@@ -62,7 +64,7 @@ const run = Date.now().toString(36);
   step("a stranger sees neither the exact place nor the code, even in page source");
 
   await guest.goto(url);
-  await guest.getByRole("link", { name: "Log in to join" }).click();
+  await guest.getByRole("link", { name: "Join this cleanup" }).click();
   await signUp(guest, "Guestia");
   await guest.getByRole("link", { name: "Read the safety rules and join" }).click();
   await agree(guest);
@@ -76,6 +78,9 @@ const run = Date.now().toString(36);
   await guest.getByLabel("Type the code on the host's phone").fill(code);
   await guest.getByRole("button", { name: "Check in" }).click();
   await guest.getByRole("button", { name: "I'm leaving now" }).waitFor();
+  await guest.getByRole("button", { name: "I'm leaving now" }).click();
+  await guest.getByRole("button", { name: "I'm back" }).click();
+  await guest.getByRole("button", { name: "I'm leaving now" }).waitFor();
   await guest.getByLabel("Message").fill("I'm here, orange cap");
   await guest.getByRole("button", { name: "Send" }).click();
   await host.getByText("I'm here, orange cap").waitFor({ timeout: 20_000 });
@@ -83,12 +88,12 @@ const run = Date.now().toString(36);
 
   await upload(host, "before");
   await upload(host, "after");
-  await host.getByText("Finish and count bags").click();
+  // Opens by itself once there is an after photo.
   await host.getByLabel("Bags filled").fill("3");
   await host.getByText("Handed to waste collectors").click();
   await host.getByRole("button", { name: "Finish cleanup" }).click();
   await host.getByText("bags off the street").waitFor();
-  await host.getByText("Verified: two or more").or(host.getByText("Self-reported")).waitFor();
+  await host.getByText("Verified: two or more").or(host.getByText("doesn't count towards rankings")).waitFor();
   step("host adds photos and finishes");
 
   await stranger.goto(url);
@@ -116,7 +121,7 @@ const run = Date.now().toString(36);
   await guest.getByText("Delete my account").first().click();
   await guest.getByRole("button", { name: "Delete my account" }).click();
   await guest.waitForURL(`${BASE}/`);
-  await guest.getByText("Free for an hour?").waitFor();
+  await guest.getByText("Got an hour? Clean a street.").waitFor();
   await host.goto(url);
   assert(!(await host.content()).includes("Guestia"));
   step("guest deletes their account and their name is gone");

@@ -5,16 +5,20 @@ import { useState, type FormEvent } from "react";
 import { ErrorText } from "./ui";
 import { authClient } from "@/lib/auth-client";
 
-export function AuthForm({ next, google, demo }: { next: string; google: boolean; demo: { email: string; label: string }[] }) {
+/** Library messages can name internal fields, as in "[body.email] Invalid email address". */
+const plain = (m = "") => /email/i.test(m) && /invalid/i.test(m) && !/password/i.test(m) ? "Check your email address. It doesn't look right."
+  : /too many/i.test(m) ? "Too many tries in a short time. Wait a minute and try again." : m.replace(/^\[[^\]]*\]\s*/, "") || "That didn't work. Please try again.";
+
+export function AuthForm({ next, google, demo, create }: { create: boolean; next: string; google: boolean; demo: { email: string; label: string }[] }) {
   const router = useRouter();
-  const [mode, setMode] = useState<"in" | "up">("in");
+  const [mode, setMode] = useState<"in" | "up">(create ? "up" : "in");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const go = async (f: () => Promise<{ error: { message?: string } | null }>) => {
     setBusy(true); setError("");
     try {
       const { error } = await f();
-      if (error) { setError(error.message ?? "That didn't work. Please try again."); setBusy(false); } else { router.push(next); router.refresh(); }
+      if (error) { setError(plain(error.message)); setBusy(false); } else { router.push(next); router.refresh(); }
     } catch { setError("You seem to be offline."); setBusy(false); }
   };
   const submit = (e: FormEvent<HTMLFormElement>) => {

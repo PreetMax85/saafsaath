@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Send } from "lucide-react";
 import { cancelCleanup, checkIn, finishCleanup, joinCleanup, postMessage } from "@/app/actions";
 import { DISPOSAL, GEAR, type DisposalPlan, type Gear } from "@/domain/options";
-import { shoutoutLimit } from "@/domain/points";
+import { RULES, shoutoutLimit } from "@/domain/points";
 import { fmtTime } from "@/lib/format";
 import { Chips, ErrorText, Radios, ReportButton, useAct } from "./ui";
 
@@ -26,7 +26,7 @@ export function CheckInForm({ id }: { id: string }) {
   const { pending, error, run } = useAct();
   const [code, setCode] = useState("");
   return (
-    <form className="card space-y-3 border-2 border-ink p-5" onSubmit={(e) => { e.preventDefault(); run(() => checkIn(id, code)); }}>
+    <form className="card space-y-3 border-[3px] border-ink !bg-white p-5" onSubmit={(e) => { e.preventDefault(); run(() => checkIn(id, code)); }}>
       <h2>Are you there?</h2>
       <label className="block"><span className="label">Type the code on the host&apos;s phone</span><input className="field num text-3xl tracking-widest" inputMode="numeric" autoComplete="off" pattern="\d{6}" maxLength={6} required value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} /></label>
       <button className="btn btn-go w-full text-lg" disabled={pending}>{pending ? "Checking…" : "Check in"}</button>
@@ -36,7 +36,7 @@ export function CheckInForm({ id }: { id: string }) {
   );
 }
 
-export function FinishForm({ id, people, photoKinds }: { id: string; people: { userId: string; name: string; checkinMethod: string | null }[]; photoKinds: { before: boolean; after: boolean } }) {
+export function FinishForm({ id, people, photoKinds, stayed }: { id: string; stayed: number; people: { userId: string; name: string; checkinMethod: string | null }[]; photoKinds: { before: boolean; after: boolean } }) {
   const { pending, error, run, setError } = useAct();
   const [bags, setBags] = useState("");
   const [weight, setWeight] = useState("");
@@ -44,7 +44,7 @@ export function FinishForm({ id, people, photoKinds }: { id: string; people: { u
   const [recap, setRecap] = useState("");
   const [shout, setShout] = useState<Record<string, string>>({});
   const limit = shoutoutLimit(people.length + 1);
-  const missing = [!photoKinds.before && "a before photo", !photoKinds.after && "an after photo", !people.some((p) => p.checkinMethod === "code") && "someone else checked in with the code"].filter(Boolean);
+  const missing = [!photoKinds.before && "a before photo", !photoKinds.after && "an after photo", !people.some((p) => p.checkinMethod === "code") ? "someone else checked in with the code" : stayed < 2 && `two people staying ${RULES.minMinutes} minutes`].filter(Boolean);
   return (
     <div className="space-y-5">
       {missing.length > 0 && <p className="rounded-xl bg-live-soft p-3">You can finish now, but it won&apos;t count towards rankings without {missing.join(" and ")}.</p>}
@@ -65,7 +65,7 @@ export function FinishForm({ id, people, photoKinds }: { id: string; people: { u
         </fieldset>
       )}
       <label className="block"><span className="label">How did it go? (optional, public)</span><textarea className="field" rows={2} maxLength={500} value={recap} onChange={(e) => setRecap(e.target.value)} /></label>
-      <button type="button" className="btn btn-dark w-full text-lg" disabled={pending} onClick={() => {
+      <button type="button" className="btn btn-go w-full text-lg" disabled={pending} onClick={() => {
         if (bags === "") return setError("Enter how many bags you filled. Zero is fine.");
         run(() => finishCleanup(id, { bags: Number(bags), weightKg: weight ? Number(weight) : null, disposal, recap, shoutouts: Object.entries(shout).map(([userId, reason]) => ({ userId, reason })) }));
       }}>{pending ? "Saving…" : "Finish cleanup"}</button>
@@ -94,7 +94,7 @@ export function Chat({ id, meId, messages, open, done }: { id: string; done: boo
   const { pending, error, run } = useAct();
   const [body, setBody] = useState("");
   return (
-    <section aria-label="Group chat">
+    <section id="chat" aria-label="Group chat">
       <h2 className="mb-3">Group chat</h2>
       {messages.length === 0 && <p className="hint">No messages yet.{!done && " Say when you'll arrive."}</p>}
       <ul className="max-h-96 space-y-2 overflow-y-auto">
@@ -110,7 +110,7 @@ export function Chat({ id, meId, messages, open, done }: { id: string; done: boo
       {open && (
         <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); run(() => postMessage(id, body), () => setBody("")); }}>
           <input className="field" aria-label="Message" maxLength={500} required value={body} onChange={(e) => setBody(e.target.value)} placeholder="Message the group" />
-          <button className="btn" disabled={pending} aria-label="Send"><Send size={18} aria-hidden /></button>
+          <button className="btn btn-go" disabled={pending} aria-label="Send"><Send size={18} aria-hidden /></button>
         </form>
       )}
       <ErrorText>{error}</ErrorText>

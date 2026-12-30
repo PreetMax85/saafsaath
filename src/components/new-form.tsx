@@ -20,7 +20,7 @@ export function NewForm({ spot, today, initialKind }: { spot: Spot | null; today
   const [pos, setPos] = useState<{ lat: number; lng: number } | null>(spot && { lat: spot.lat, lng: spot.lng });
   const [focus, setFocus] = useState<Focus[]>(["mixed"]);
   const [gear, setGear] = useState<Gear[]>([]);
-  const [approve, setApprove] = useState<"yes" | "no">("yes");
+  const [approve, setApprove] = useState<"yes" | "no" | "solo">("yes");
   const live = kind === "live";
 
   const submit = (e: FormEvent<HTMLFormElement>) => {
@@ -29,9 +29,9 @@ export function NewForm({ spot, today, initialKind }: { spot: Spot | null; today
     const d = new FormData(e.currentTarget);
     const day = d.get("day"), time = d.get("time");
     run(() => createCleanup(kind, {
-      ...pos, spotId: spot?.id, focus, gearNeeded: gear, needsApproval: approve === "yes",
+      ...pos, spotId: spot?.id, focus, gearNeeded: gear, needsApproval: approve !== "no",
       title: d.get("title") || `${live ? "Quick cleanup" : "Cleanup drive"} in ${areaFor(pos)}`,
-      meetingPoint: d.get("meetingPoint"), note: d.get("note"), minutes: Number(d.get("minutes")), capacity: Number(d.get("capacity")),
+      meetingPoint: d.get("meetingPoint"), note: d.get("note"), minutes: Number(d.get("minutes")), capacity: approve === "solo" ? 1 : Number(d.get("capacity")),
       // The form is always in India time, wherever the browser is.
       ...(live ? {} : { startsAt: `${day}T${time}:00+05:30` }),
     }), (id) => router.push(`/c/${id}`));
@@ -49,7 +49,7 @@ export function NewForm({ spot, today, initialKind }: { spot: Spot | null; today
       <div ref={where} tabIndex={-1} className="scroll-mt-4 outline-none">
         <p className="label">Where will you meet?</p>
         <p className="hint mb-2">Drag the map so the pin sits on a public place. Others see only the rough area until they&apos;re in your group.</p>
-        <MapView onPick={setPos} center={spot ?? BRAND.center} zoom={spot ? 16 : 13} className="h-72 rounded-[14px] border border-line" />
+        <MapView onPick={setPos} center={spot ?? BRAND.center} zoom={spot ? 16 : 13} className="h-72 rounded-[18px]" />
         {noPlace && !pos && <ErrorText>Move the map to where you&apos;ll meet.</ErrorText>}
         <p className="hint mt-1" aria-live="polite">{pos ? `Shown publicly as: ${areaFor(pos)}` : "Tap “Near me” or drag the map."}</p>
       </div>
@@ -60,9 +60,10 @@ export function NewForm({ spot, today, initialKind }: { spot: Spot | null; today
           <select key={kind} className="field" name="minutes" defaultValue={live ? 60 : 120}>
             {(live ? [30, 45, 60, 90, 120] : [60, 90, 120, 180, 240, 360]).map((m) => <option key={m} value={m}>{m < 60 ? `${m} minutes` : `${m / 60} hour${m > 60 ? "s" : ""}`}</option>)}
           </select></label>
-        <label><span className="label">People, with you</span><input key={kind} className="field" type="number" name="capacity" min={2} max={500} defaultValue={live ? 6 : 25} required /></label>
+        {approve !== "solo" && <label><span className="label">People, with you</span><input key={kind} className="field" type="number" name="capacity" min={2} max={500} defaultValue={live ? 6 : 25} required /></label>}
       </div>
-      <Radios name="approve" legend="Who can join?" value={approve} onChange={setApprove} options={{ yes: "I approve each person", no: "Anyone can join" }} />
+      <Radios<"yes" | "no" | "solo"> name="approve" legend="Who can join?" value={approve} onChange={setApprove} options={live ? { yes: "I approve each person", no: "Anyone can join", solo: "Just me" } : { yes: "I approve each person", no: "Anyone can join" }} />
+      {approve === "solo" && <p className="hint !-mt-5">It won&apos;t show on the map for others. You still earn points, but it doesn&apos;t count towards rankings.</p>}
       {approve === "no" && <p className="hint !-mt-5">Anyone with an account will see your exact meeting point as soon as they join.</p>}
       <Chips legend="What could people bring?" options={GEAR} value={gear} onChange={setGear} />
       <details className="card p-4">

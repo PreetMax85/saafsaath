@@ -34,6 +34,7 @@ export const startCleanup = async (id: string) => act((db, me) => S.startCleanup
 export const checkIn = async (id: string, code: unknown) => act((db, me) => S.checkIn(db, me, String(id), code));
 export const markHere = async (id: string, userId: string) => act((db, me) => S.markHere(db, me, String(id), String(userId)));
 export const checkOut = async (id: string) => act((db, me) => S.checkOut(db, me, String(id)));
+export const comeBack = async (id: string) => act((db, me) => S.comeBack(db, me, String(id)));
 export const finishCleanup = async (id: string, input: unknown) => act((db, me) => S.finishCleanup(db, me, String(id), input));
 export const cancelCleanup = async (id: string, reason: string) => act((db, me) => S.cancelCleanup(db, me, String(id), reason));
 export const postMessage = async (id: string, body: string) => act((db, me) => S.postMessage(db, me, String(id), body));

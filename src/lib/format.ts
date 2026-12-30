@@ -11,6 +11,9 @@ export function fmtWhen(d: D, now = new Date()) {
   const day = dayKey(d) === dayKey(now) ? "Today" : dayKey(d) === dayKey(new Date(+now + 864e5)) ? "Tomorrow" : fmtDay(d);
   return `${day}, ${fmtTime(d)}`;
 }
+const shortDay = f({ weekday: "short" }), shortDate = f({ day: "numeric", month: "short" });
+/** Short enough for a map pin: "Fri 6:45 am", or "14 Feb" when it's over a week away. */
+export const fmtShort = (d: D, now = new Date()) => +new Date(d) - +now > 6 * 864e5 ? shortDate(d) : `${dayKey(d) === dayKey(now) ? "Today" : shortDay(d)} ${fmtTime(d)}`;
 export function fmtDuration(min: number) {
   const h = Math.floor(min / 60), m = Math.round(min % 60);
   return h ? (m ? `${h} hr ${m} min` : `${h} hr`) : `${m} min`;

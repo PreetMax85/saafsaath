@@ -4,14 +4,20 @@ import { useEffect, useState } from "react";
 import { createCrew, deleteAccount, markRead, setCrew, updateProfile } from "@/app/actions";
 import { AREA_NAMES } from "@/domain/geo";
 import { CREW_KINDS } from "@/domain/options";
+import { FACES } from "@/lib/art";
 import { authClient } from "@/lib/auth-client";
+import { Avatar } from "./avatar";
 import { ErrorText, Radios, useAct } from "./ui";
 
-export function ProfileForm({ name, area }: { name: string; area: string | null }) {
+export function ProfileForm({ name, area, face }: { name: string; area: string | null; face: string | null }) {
   const { pending, error, run } = useAct();
   const [saved, setSaved] = useState(false);
+  const [look, setLook] = useState(face);
   return (
-    <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); const d = new FormData(e.currentTarget); setSaved(false); run(() => updateProfile({ name: d.get("name"), homeArea: d.get("area") || null }), () => setSaved(true)); }}>
+    <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); const d = new FormData(e.currentTarget); setSaved(false); run(() => updateProfile({ name: d.get("name"), homeArea: d.get("area") || null, face: look }), () => setSaved(true)); }}>
+      <fieldset><legend className="label">Your picture</legend><p className="hint mb-2">People see this on the map when you host.</p>
+        <div className="flex flex-wrap gap-2.5">{[null, ...Object.keys(FACES)].map((k) => (
+          <label key={k ?? "none"} className="relative rounded-full p-1 has-checked:bg-leaf has-focus-visible:outline-3"><input type="radio" name="face" className="sr-only" checked={look === k} onChange={() => setLook(k)} aria-label={k ? FACES[k].label : "My initial"} /><Avatar name={name} face={k} size={56} /></label>))}</div></fieldset>
       <label className="block"><span className="label">Name</span><input className="field" name="name" defaultValue={name} required minLength={2} maxLength={60} /></label>
       <label className="block"><span className="label">Your area (only you see this)</span><select className="field" name="area" defaultValue={area ?? ""}><option value="">Not set</option>{AREA_NAMES.map((a) => <option key={a}>{a}</option>)}</select></label>
       <button className="btn" disabled={pending}>Save</button>{saved && !pending && <span role="status" className="ml-3">Saved</span>}<ErrorText>{error}</ErrorText>

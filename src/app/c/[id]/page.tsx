@@ -2,11 +2,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { BadgeCheck, MapPin, Phone } from "lucide-react";
-import { answerRequest, checkOut, leaveCleanup, markHere, removePerson, startCleanup } from "@/app/actions";
+import { answerRequest, checkOut, comeBack, leaveCleanup, markHere, removePerson, startCleanup } from "@/app/actions";
 import { CancelForm, Chat, CheckInForm, FinishForm, JoinForm } from "@/components/cleanup-client";
+import { Avatar } from "@/components/avatar";
 import { MapView } from "@/components/map";
 import { ActButton, AutoRefresh, PhotoButton, ReportButton, ShareButton } from "@/components/ui";
 import { getDb } from "@/db";
+import { RULES } from "@/domain/points";
 import { DISPOSAL, FOCUS, GEAR } from "@/domain/options";
 import { fmtDate, fmtDuration, fmtTime, fmtWhen, plural } from "@/lib/format";
 import { getViewer } from "@/server/auth";
@@ -35,16 +37,17 @@ export default async function CleanupPage({ params }: PageProps<"/c/[id]">) {
   const full = c.going >= c.capacity;
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-6 lg:grid lg:grid-cols-[1fr_380px] lg:gap-10">
+    <>
+      <div className="bg-vis"><div className="mx-auto max-w-5xl px-4 pb-5 pt-3 sm:pt-6">
+        <p className={`inline-flex items-center gap-2 font-bold leading-none ${c.phase === "active" ? "rounded-full bg-live px-3 pb-1 pt-1.5 text-white" : ""}`}>{heading(c)}</p>
+        <h1 className="mt-2">{c.title}</h1>
+        <p className="mt-3 flex items-center gap-3 leading-snug"><Avatar name={c.host.name} face={c.host.face} size={48} /><span>{c.host.id ? <Link className="font-bold underline underline-offset-4" href={`/u/${c.host.id}`}>{c.host.name}</Link> : <strong>{c.host.name}</strong>} {["done", "cancelled", "expired"].includes(c.phase) ? "hosted this" : "is hosting"} in {c.area}<span className="block">{c.host.done ? plural(c.host.done, "verified cleanup") : "First time hosting"}</span></span></p>
+      </div><div className="kerb" aria-hidden /></div>
+    <div className="mx-auto max-w-5xl px-4 py-6 lg:grid lg:grid-cols-[1fr_380px] lg:gap-10 lg:py-10">
       {(running || c.requests.length > 0 || c.inGroup) && c.phase !== "done" && <AutoRefresh seconds={12} />}
       <div className="space-y-7">
-        <div>
-          <p className={`flex items-center gap-2 font-semibold ${c.phase === "active" ? "text-live" : ""}`}>{c.phase === "active" && <span className="pulse size-2.5 rounded-full bg-live" aria-hidden />}{heading(c)}</p>
-          <h1 className="mt-1">{c.title}</h1>
-          <p className="mt-2">{c.area}. Hosted by {c.host.id ? <Link className="link" href={`/u/${c.host.id}`}>{c.host.name}</Link> : c.host.name}, {c.host.done ? plural(c.host.done, "verified cleanup") : "first time hosting"}.</p>
-          {c.cancelReason && <p className="mt-3 rounded-xl bg-live-soft p-4">{c.cancelReason}</p>}
-          {c.note && <p className="mt-3 whitespace-pre-line">{c.note}</p>}
-        </div>
+        {c.cancelReason && <p className="rounded-xl bg-live-soft p-4 text-lg">{c.cancelReason}</p>}
+        {c.note && <p className="whitespace-pre-line text-lg">{c.note}</p>}
 
         {c.phase === "done" && <Impact c={c} />}
 
@@ -56,21 +59,21 @@ export default async function CleanupPage({ params }: PageProps<"/c/[id]">) {
         )}
 
         {joinable && (full ? <p className="card p-5 text-lg font-semibold">This cleanup is full.</p>
-          : !me ? <div className="card p-5"><h2>Want to help?</h2><p className="mb-4 mt-1">You need an account to join, so everyone knows who&apos;s coming.</p><Link className="btn btn-go w-full" href={`/login?next=${here}`}>Log in to join</Link></div>
+          : !me ? <div className="card p-5"><h2>Want to help?</h2><p className="mb-4 mt-1">You need a free account, so everyone knows who&apos;s coming.</p><Link className="btn btn-go w-full" href={`/login?new=1&next=${here}`}>Join this cleanup</Link></div>
           : !me.safetyAcceptedAt ? <Link className="btn btn-go w-full text-lg" href={`/safety?next=${here}`}>Read the safety rules and join</Link>
           : <JoinForm id={c.id} needed={c.gearNeeded} approval={c.needsApproval} />)}
 
         {c.myStatus === "pending" && <div className="card p-5"><h2>Waiting for {c.host.name.split(" ")[0]}</h2><p className="mb-3 mt-1">You&apos;ll see the exact meeting point here once they say yes.</p><ActButton action={leaveCleanup.bind(null, c.id)}>Withdraw request</ActButton></div>}
         {c.myStatus === "removed" && <p className="card p-5">You&apos;re not part of this cleanup.</p>}
         {c.myStatus === "joined" && !c.isHost && (c.phase === "active" ? <CheckInForm id={c.id} />
-          : ["upcoming", "due"].includes(c.phase) && <div className="rounded-[14px] bg-vis p-5"><h2>You&apos;re in</h2><p>Check-in opens when {c.host.name.split(" ")[0]} starts the cleanup.</p></div>)}
+          : ["upcoming", "due"].includes(c.phase) && <div className="rounded-[18px] bg-vis p-5"><h2>You&apos;re in</h2><p>Check-in opens when {c.host.name.split(" ")[0]} starts the cleanup.</p></div>)}
 
         {c.isHost && c.phase === "due" && <ActButton className="btn btn-go w-full text-lg" action={startCleanup.bind(null, c.id)}>Start the cleanup</ActButton>}
         {c.isHost && c.phase === "upcoming" && <p className="card p-5">You can start this from an hour before the planned time. Share it now so people can join.</p>}
 
         {c.checkinCode && (
-          <section className="overflow-hidden rounded-[14px] bg-ink text-white" aria-label="Check-in code">
-            <div className="band" aria-hidden /><div className="p-5"><p>Show this code to people as they arrive</p><p className="num mt-2 text-6xl tracking-[.12em] text-vis">{c.checkinCode}</p></div>
+          <section className="overflow-hidden rounded-[18px] bg-ink text-white" aria-label="Check-in code">
+            <div className="kerb" aria-hidden /><div className="p-5"><p>Show this code to people as they arrive</p><p className="num mt-2 text-6xl tracking-[.12em] text-vis">{c.checkinCode}</p></div>
           </section>
         )}
 
@@ -80,7 +83,7 @@ export default async function CleanupPage({ params }: PageProps<"/c/[id]">) {
           <section><h2 className="mb-3">Asking to join</h2>
             <ul className="space-y-2">{c.requests.map((p) => (
               <li key={p.userId} className="card flex flex-wrap items-center justify-between gap-3 p-4">
-                <span><Link className="link" href={`/u/${p.userId}`}>{p.name}</Link>{p.crew && <span className="hint block">{p.crew}</span>}{p.bringing.length > 0 && <span className="hint block">Bringing {p.bringing.map((g) => GEAR[g].toLowerCase()).join(", ")}</span>}</span>
+                <span className="flex items-center gap-3"><Avatar name={p.name} face={p.face} /><span><Link className="link" href={`/u/${p.userId}`}>{p.name}</Link>{p.crew && <span className="hint block">{p.crew}</span>}{p.bringing.length > 0 && <span className="hint block">Bringing {p.bringing.map((g) => GEAR[g].toLowerCase()).join(", ")}</span>}</span></span>
                 <span className="flex gap-2"><ActButton className="btn btn-go btn-sm" action={answerRequest.bind(null, c.id, p.userId, true)}>Accept</ActButton><ActButton className="btn btn-sm" action={answerRequest.bind(null, c.id, p.userId, false)}>Decline</ActButton></span>
               </li>))}</ul></section>
         )}
@@ -90,10 +93,11 @@ export default async function CleanupPage({ params }: PageProps<"/c/[id]">) {
             <div className="grid gap-3 sm:grid-cols-2"><PhotoButton id={c.id} kind="before" label="Take a before photo" done={c.photoKinds.before} /><PhotoButton id={c.id} kind="after" label="Take an after photo" done={c.photoKinds.after} later={!c.photoKinds.before} /></div></section>
         )}
         {c.photos.length > 0 && c.phase !== "done" && <Photos c={c} />}
-        {c.myStatus === "here" && !c.isHost && running && <ActButton confirm="Leave now? Your time stops here." action={checkOut.bind(null, c.id)}>I&apos;m leaving now</ActButton>}
+        {c.myStatus === "here" && !c.isHost && running && <ActButton confirm={(c.myMinutes ?? 0) < RULES.minMinutes ? `You've been here ${plural(c.myMinutes ?? 0, "minute")}. Stay ${plural(RULES.minMinutes - (c.myMinutes ?? 0), "more minute", "more minutes")} to earn points. Leave anyway?` : "Leave now? Your time stops here."} action={checkOut.bind(null, c.id)}>I&apos;m leaving now</ActButton>}
+        {c.myStatus === "left" && !c.isHost && c.phase === "active" && <div className="card p-5"><h2>You&apos;ve left</h2><p className="mb-3 mt-1">Your time stopped at {plural(c.myMinutes ?? 0, "minute")}.</p><ActButton action={comeBack.bind(null, c.id)}>I&apos;m back</ActButton></div>}
 
         {c.isHost && running && (
-          <details className="card p-5" open={c.phase === "wrapup" || c.photoKinds.after}><summary className="text-xl font-bold">Finish and count bags</summary><div className="mt-5"><FinishForm id={c.id} photoKinds={c.photoKinds} people={c.people.filter((p) => p.checkedInAt && p.userId !== c.host.id)} /></div></details>
+          <details className="card p-5" open={c.phase === "wrapup" || c.photoKinds.after}><summary className="text-xl font-bold">Finish and count bags</summary><div className="mt-5"><FinishForm id={c.id} photoKinds={c.photoKinds} stayed={c.stayed} people={c.people.filter((p) => p.checkedInAt && p.userId !== c.host.id)} /></div></details>
         )}
 
         {me && c.inGroup && c.phase !== "cancelled" && <Chat id={c.id} meId={me.id} messages={c.chat} done={c.phase === "done"} open={c.phase !== "expired"} />}
@@ -101,7 +105,7 @@ export default async function CleanupPage({ params }: PageProps<"/c/[id]">) {
 
       <aside className="mt-8 space-y-6 lg:mt-0">
         {!c.exact && c.phase !== "done" && c.phase !== "cancelled" && (
-          <div><MapView className="h-52 rounded-[14px] border border-line" center={c.approx} zoom={13.5} pins={[{ id: c.id, ...c.approx, type: c.phase === "active" ? "live" : "drive", label: `Rough area: ${c.area}` }]} /><p className="hint mt-1">Rough area only, within about 400 m.</p></div>
+          <div><MapView className="h-52 rounded-[18px]" center={c.approx} zoom={13.5} pins={[{ id: c.id, ...c.approx, type: c.phase === "active" ? "live" : "drive", label: `Rough area: ${c.area}` }]} /><p className="hint mt-1">Rough area only, within about 400 m.</p></div>
         )}
         <dl className="card divide-y divide-line px-5">
           <Row k="When">{fmtWhen(c.startsAt)} to {fmtTime(c.endsAt)}</Row>
@@ -113,7 +117,7 @@ export default async function CleanupPage({ params }: PageProps<"/c/[id]">) {
           <section><h2 className="mb-2">Who&apos;s {c.phase === "done" ? "in the group" : "coming"}</h2>
             <ul className="card divide-y divide-line px-4">{c.people.map((p) => (
               <li key={p.userId} className="flex items-center justify-between gap-2 py-2.5">
-                <span><Link href={`/u/${p.userId}`} className="font-semibold hover:underline">{p.name}</Link>{p.bringing.length > 0 && <span className="hint block">Bringing {p.bringing.map((g) => GEAR[g].toLowerCase()).join(", ")}</span>}</span>
+                <span className="flex items-center gap-3"><Avatar name={p.name} face={p.face} size={40} /><span><Link href={`/u/${p.userId}`} className="font-semibold hover:underline">{p.name}</Link>{p.bringing.length > 0 && <span className="hint block">Bringing {p.bringing.map((g) => GEAR[g].toLowerCase()).join(", ")}</span>}</span></span>
                 <span className="flex items-center gap-2 text-sm">{p.checkedInAt ? (c.phase === "done" ? "Came" : p.status === "here" ? <strong className="text-leaf">Here</strong> : "Left") : ""}
                   {c.isHost && c.phase === "active" && p.status === "joined" && <ActButton className="link text-sm" action={markHere.bind(null, c.id, p.userId)}>Mark as here</ActButton>}
                   {c.isHost && p.userId !== c.host.id && c.phase !== "done" && <ActButton className="link text-sm" confirm={`Remove ${p.name}? They can't rejoin.`} action={removePerson.bind(null, c.id, p.userId)}>Remove</ActButton>}</span>
@@ -127,6 +131,7 @@ export default async function CleanupPage({ params }: PageProps<"/c/[id]">) {
         {c.isHost && ["upcoming", "due", "active"].includes(c.phase) && <CancelForm id={c.id} />}
       </aside>
     </div>
+    </>
   );
 }
 
@@ -144,19 +149,25 @@ const Photos = ({ c }: { c: CleanupView }) => (
   </ul>
 );
 
+const whyNot = (c: CleanupView) => [
+  c.stayed < 2 && `it needs two people who checked in with the code and stayed ${RULES.minMinutes} minutes`,
+  !c.photoKinds.before && "there's no before photo", !c.photoKinds.after && "there's no after photo",
+].filter(Boolean).join(", and ");
+
 function Impact({ c }: { c: CleanupView }) {
   return (
     <>
-      <section className="overflow-hidden rounded-[14px] bg-ink text-white" aria-label="Result">
-        <div className="band" aria-hidden />
+      <section className="overflow-hidden rounded-[18px] bg-ink text-white" aria-label="Result">
+        <div className="kerb" aria-hidden />
         <div className="p-6">
           <p className="num text-7xl text-vis">{c.bags}</p><p className="text-xl font-semibold">{c.bags === 1 ? "bag" : "bags"} off the street{c.weightKg ? `, about ${c.weightKg} kg` : ""}</p>
           <p className="mt-4">{plural(c.going, "person", "people")}, {fmtDuration(c.minutes)} of cleaning in total.{c.disposal && ` ${DISPOSAL[c.disposal]}.`}</p>
-          <p className="mt-3 flex items-center gap-2">{c.verified ? <><BadgeCheck size={20} className="shrink-0 text-vis" aria-hidden /> Verified: two or more people checked in, and both photos</> : "Self-reported, so it doesn't count towards rankings"}</p>
+          <p className="mt-3 flex items-center gap-2">{c.verified ? <><BadgeCheck size={20} className="shrink-0 text-vis" aria-hidden /> Verified: two or more people checked in, and both photos</> : `This one doesn't count towards rankings: ${whyNot(c)}.`}</p>
         </div>
       </section>
       {c.recap && <blockquote className="border-l-4 border-vis pl-4 text-lg">{c.recap}</blockquote>}
       {c.photos.length > 0 && <Photos c={c} />}
+      {!c.award && c.myMinutes !== null && <p className="card p-5"><strong>You were there for {plural(c.myMinutes, "minute")}.</strong> Points start at {RULES.minMinutes} minutes, so this one didn&apos;t earn any. Thank you for coming.</p>}
       {c.award && (
         <section className="card p-5"><h2>You earned {plural(c.award.points, "point")}</h2>
           <ul className="mt-3 divide-y divide-line">{c.award.breakdown.map((b) => <li key={b.label} className="flex justify-between py-2"><span>{b.label}</span><span className="num">+{b.points}</span></li>)}</ul></section>

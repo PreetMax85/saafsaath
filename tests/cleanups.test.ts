@@ -287,3 +287,51 @@ describe("round 1 security findings", () => {
     await expect(C.createCrew(db, ravi, { name: "Three crew", kind: "friends" })).rejects.toThrow("two crews");
   });
 });
+
+describe("round 1 volunteer findings", () => {
+  it("lets someone come back after leaving, without counting the time away", async () => {
+    const id = await S.createCleanup(db, host, "live", live, T0);
+    await S.joinCleanup(db, asha, id, [], T0);
+    await S.checkIn(db, asha, id, await codeOf(id), T0);
+    await expect(S.comeBack(db, asha, id, plus(1))).rejects.toThrow("haven't left");
+    await S.checkOut(db, asha, id, plus(10));
+    await expect(S.comeBack(db, ravi, id, plus(12))).rejects.toThrow("haven't left");
+    await S.comeBack(db, asha, id, plus(30));
+    expect((await S.getCleanup(db, asha, id, plus(36)))!.myMinutes).toBe(16);
+    await S.checkOut(db, asha, id, plus(40));
+    await expect(S.comeBack(db, asha, id, plus(61))).rejects.toThrow("ended");
+  });
+  it("says how long a short visit was, and why a cleanup isn't verified", async () => {
+    const id = await S.createCleanup(db, host, "live", live, T0);
+    await S.joinCleanup(db, asha, id, [], T0);
+    await S.checkIn(db, asha, id, await codeOf(id), T0);
+    await S.checkOut(db, asha, id, plus(4));
+    await S.finishCleanup(db, host, id, finish, plus(30));
+    const c = (await S.getCleanup(db, asha, id, plus(31)))!;
+    expect([c.award, c.myMinutes, c.stayed, c.photoKinds.before]).toEqual([null, 4, 1, false]);
+  });
+  it("tells people who are removed, and sends one update for a busy chat", async () => {
+    const id = await S.createCleanup(db, host, "live", live, T0);
+    for (const p of [asha, ravi]) await S.joinCleanup(db, p, id, [], T0);
+    await S.postMessage(db, host, id, "Where are you all?", T0);
+    await S.postMessage(db, host, id, "By the gate", T0);
+    const chat = async (p: Actor) => (await C.listNotifications(db, p)).filter((n) => n.href.endsWith("#chat")).length;
+    expect([await chat(asha), await chat(ravi), await chat(host)]).toEqual([1, 1, 0]);
+    await S.removePerson(db, host, id, asha.id);
+    expect((await C.listNotifications(db, asha)).some((n) => n.body.includes("took you off"))).toBe(true);
+  });
+  it("keeps a solo cleanup off everyone else's map", async () => {
+    const id = await S.createCleanup(db, host, "live", { ...live, capacity: 1, needsApproval: true }, T0);
+    expect(await S.listOpen(db, null, T0)).toEqual([]);
+    expect(await S.listOpen(db, asha, T0)).toEqual([]);
+    expect((await S.listOpen(db, host, T0)).map((c) => c.id)).toEqual([id]);
+  });
+  it("only shows pictures we drew", async () => {
+    await expect(C.updateProfile(db, host, { name: "Host", homeArea: null, face: "<img>" })).rejects.toThrow();
+    await db.update(user).set({ image: "https://example.com/me.jpg" }).where(eq(user.id, host.id));
+    const id = await S.createCleanup(db, host, "live", live, T0);
+    expect((await S.getCleanup(db, null, id, T0))!.host.face).toBeNull();
+    await C.updateProfile(db, host, { name: "Host", homeArea: null, face: "f3" });
+    expect((await S.listOpen(db, null, T0))[0].hostFace).toBe("f3");
+  });
+});

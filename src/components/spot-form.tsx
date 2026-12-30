@@ -21,7 +21,7 @@ export function SpotForm() {
   };
   return (
     <form onSubmit={submit} className="space-y-6">
-      <div ref={where} tabIndex={-1} className="scroll-mt-4 outline-none"><p className="label">Where is it?</p><p className="hint mb-2">This location is public, so only mark public places.</p><MapView onPick={setPos} zoom={13} className="h-72 rounded-[14px] border border-line" />{noPlace && !pos && <ErrorText>Move the map to the spot.</ErrorText>}</div>
+      <div ref={where} tabIndex={-1} className="scroll-mt-4 outline-none"><p className="label">Where is it?</p><p className="hint mb-2">This location is public, so only mark public places.</p><MapView onPick={setPos} zoom={13} className="h-72 rounded-[18px]" />{noPlace && !pos && <ErrorText>Move the map to the spot.</ErrorText>}</div>
       <label className="block"><span className="label">Describe the place</span><input className="field" name="place" required minLength={4} maxLength={120} placeholder="Footpath behind the bus stop" /></label>
       <Radios name="size" legend="How big a job?" value={size} onChange={setSize} options={{ small: "Small: one person", medium: "Medium: a few people", large: "Large: needs a drive" }} />
       <Radios name="hazard" legend="Anything dangerous there?" value={hazard} onChange={setHazard} options={{ no: "No, just litter", yes: "Yes: needles, glass, chemicals…" }} />

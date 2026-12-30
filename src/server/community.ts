@@ -6,6 +6,7 @@ import type { DB } from "@/db";
 import {
   account, blocks, cleanups, crewMembers, crews, messages, notifications, participants, photos, pointEvents, reports, session, spots, user,
 } from "@/db/schema";
+import { FACES, faceOf } from "@/lib/art";
 import { AREA_NAMES, areaFor, distanceM } from "@/domain/geo";
 import { HOUR, phaseOf } from "@/domain/lifecycle";
 import { CREW_KINDS, keysOf, REPORT_REASONS } from "@/domain/options";
@@ -142,8 +143,8 @@ export const listCrews = (db: DB) => db.select({ id: crews.id, name: crews.name,
 
 export async function updateProfile(db: DB, me: Actor, raw: unknown) {
   assertCanAct(me);
-  const input = parse(z.object({ name: z.string().trim().min(2, "Enter your name.").max(60), homeArea: z.enum(AREA_NAMES as [string, ...string[]]).nullable() }), raw);
-  await db.update(user).set(input).where(eq(user.id, me.id));
+  const input = parse(z.object({ name: z.string().trim().min(2, "Enter your name.").max(60), homeArea: z.enum(AREA_NAMES as [string, ...string[]]).nullable(), face: z.enum(Object.keys(FACES) as [string, ...string[]]).nullable().default(null) }), raw);
+  await db.update(user).set({ name: input.name, homeArea: input.homeArea, image: input.face }).where(eq(user.id, me.id));
 }
 
 export async function acceptSafety(db: DB, me: Actor, adult: boolean, rules: boolean) {
@@ -159,7 +160,7 @@ export async function getProfile(db: DB, viewer: Actor, userId: string) {
   const self = viewer.id === userId;
   const full = self || isModerator(viewer);
   if (!full && await isBlockedBetween(db, viewer.id, userId)) return null;
-  const [u] = await db.select({ id: user.id, name: user.name, homeArea: user.homeArea, createdAt: user.createdAt, crewId: crews.id, crew: crews.name, suspendedAt: user.suspendedAt })
+  const [u] = await db.select({ id: user.id, name: user.name, image: user.image, homeArea: user.homeArea, createdAt: user.createdAt, crewId: crews.id, crew: crews.name, suspendedAt: user.suspendedAt })
     .from(user).leftJoin(crewMembers, eq(crewMembers.userId, user.id)).leftJoin(crews, eq(crews.id, crewMembers.crewId)).where(eq(user.id, userId));
   if (!u || (u.suspendedAt && !full)) return null;
   const history = await db.select({
@@ -167,8 +168,9 @@ export async function getProfile(db: DB, viewer: Actor, userId: string) {
     points: pointEvents.points, minutes: pointEvents.minutes, ranked: pointEvents.ranked, hosted: sql<boolean>`${cleanups.hostId} = ${userId}`,
   }).from(pointEvents).innerJoin(cleanups, eq(cleanups.id, pointEvents.cleanupId))
     .where(and(eq(pointEvents.userId, userId), isNull(cleanups.hiddenAt))).orderBy(desc(cleanups.completedAt));
+  const { image, ...rest } = u;
   return {
-    ...u, homeArea: full ? u.homeArea : null, self,
+    ...rest, face: faceOf(image), homeArea: full ? u.homeArea : null, self,
     history: history.map((h) => full ? h : { ...h, id: null, title: null, area: null, at: h.at && monthStart(h.at) }),
     totals: {
       points: history.reduce((n, h) => n + h.points, 0), cleanups: history.length,
@@ -203,7 +205,9 @@ export async function leaderboard(db: DB, board: Board, since: Date | null) {
   const f = board === "people" ? { id: user.id, name: user.name } : board === "crews" ? { id: crews.id, name: crews.name } : { id: cleanups.area, name: cleanups.area };
   const rows = await from(f).where(board === "crews" ? and(where, sql`${crews.id} is not null`) : where)
     .groupBy(f.id, f.name).orderBy(desc(sum(pointEvents.points)), f.name).limit(50);
-  return rows as { id: string; name: string; points: number; cleanups: number; people: number }[];
+  const faces = board === "people" && rows.length
+    ? new Map((await db.select({ id: user.id, image: user.image }).from(user).where(inArray(user.id, rows.map((r) => r.id as string)))).map((u) => [u.id, faceOf(u.image)])) : new Map<string, string | null>();
+  return (rows as { id: string; name: string; points: number; cleanups: number; people: number }[]).map((r) => ({ ...r, face: faces.get(r.id) ?? null }));
 }
 
 export async function cityTotals(db: DB) {
