@@ -9,17 +9,18 @@ import { BRAND } from "@/lib/brand";
 import { fmtTime, fmtWhen, plural } from "@/lib/format";
 import { getViewer } from "@/server/auth";
 import { listOpen, type CleanupCard } from "@/server/cleanups";
-import { cityTotals, listSpots } from "@/server/community";
+import { cityTotals, listSpots, myUpcoming } from "@/server/community";
 import { refreshDemo } from "@/server/demo";
 
 export default async function Home() {
   const [db, me] = [await getDb(), await getViewer()];
   await refreshDemo(db);
-  const [cleanups, spots] = await Promise.all([listOpen(db, me), listSpots(db)]);
+  const [cleanups, spots, mine] = await Promise.all([listOpen(db, me), listSpots(db), me ? myUpcoming(db, me) : []]);
+  const unfinished = mine.find((c) => c.isHost && c.phase === "wrapup");
   return (
     <>
       <AutoRefresh seconds={45} />
-      {me ? <MapHome cleanups={cleanups} spots={spots} /> : <Poster cleanups={cleanups} spots={spots} totals={await cityTotals(db)} />}
+      {me ? <MapHome cleanups={cleanups} spots={spots} unfinished={unfinished ? { id: unfinished.id, title: unfinished.title } : null} /> : <Poster cleanups={cleanups} spots={spots} totals={await cityTotals(db)} />}
     </>
   );
 }

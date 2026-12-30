@@ -27,7 +27,7 @@ export const pinsFor = (cleanups: CleanupCard[], spots: Spot[]): Pin[] => [
 ];
 
 /** The logged-in home: a full-screen map with the closest cleanup in a sheet at the bottom. */
-export function MapHome({ cleanups, spots }: { cleanups: CleanupCard[]; spots: Spot[] }) {
+export function MapHome({ cleanups, spots, unfinished }: { cleanups: CleanupCard[]; spots: Spot[]; unfinished: { id: string; title: string } | null }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [near, setNear] = useState<Point | null>(null);
   const [open, setOpen] = useState(false);
@@ -61,6 +61,7 @@ export function MapHome({ cleanups, spots }: { cleanups: CleanupCard[]; spots: S
         </div>
         <section aria-label="Cleanups" className="pointer-events-auto flex min-h-0 flex-col overflow-hidden rounded-t-[26px] bg-white shadow-[0_-6px_30px_rgb(10_42_94/.22)] sm:rounded-[26px]">
           <div className="min-h-0 overflow-y-auto overscroll-contain px-5 pb-4 pt-4">
+            {unfinished && <Link href={`/c/${unfinished.id}`} className="mb-4 block rounded-2xl bg-vis px-4 py-3 leading-snug"><strong>Time&apos;s up: {unfinished.title}</strong><span className="block underline underline-offset-4">Count the bags and finish, so everyone gets their points</span></Link>}
             {locError && <p role="alert" className="mb-3 rounded-xl bg-live-soft p-3">{locError}</p>}
             <div className={open ? "hidden sm:block" : ""}>
               {spot ? (

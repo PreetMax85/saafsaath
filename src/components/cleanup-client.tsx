@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Send } from "lucide-react";
-import { cancelCleanup, checkIn, finishCleanup, joinCleanup, postMessage } from "@/app/actions";
+import { addGuest, cancelCleanup, checkIn, finishCleanup, joinCleanup, postMessage } from "@/app/actions";
 import { DISPOSAL, GEAR, type DisposalPlan, type Gear } from "@/domain/options";
 import { RULES, shoutoutLimit } from "@/domain/points";
 import { fmtTime } from "@/lib/format";
@@ -71,6 +71,19 @@ export function FinishForm({ id, people, photoKinds, stayed }: { id: string; sta
       }}>{pending ? "Saving…" : "Finish cleanup"}</button>
       <ErrorText>{error}</ErrorText>
     </div>
+  );
+}
+
+export function AddGuest({ id }: { id: string }) {
+  const { pending, error, run } = useAct();
+  const [name, setName] = useState("");
+  return (
+    <form className="mt-3" onSubmit={(e) => { e.preventDefault(); run(() => addGuest(id, name), () => setName("")); }}>
+      <label className="label" htmlFor="guest">Someone came without an account?</label>
+      <div className="flex gap-2"><input id="guest" className="field" required minLength={2} maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="Name or roll number" /><button className="btn" disabled={pending}>Add</button></div>
+      <p className="hint mt-1">They count in your attendance list, but don&apos;t earn points.</p>
+      <ErrorText>{error}</ErrorText>
+    </form>
   );
 }
 

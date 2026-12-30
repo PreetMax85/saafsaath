@@ -167,6 +167,14 @@ export const participants = pgTable("participants", {
   index("participants_user_idx").on(t.userId),
 ]);
 
+/** People who came without an account. Only the host sees their names, and they never count towards rankings. */
+export const guests = pgTable("guests", {
+  id: text("id").primaryKey(),
+  cleanupId: text("cleanup_id").notNull().references(() => cleanups.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  addedAt: at("added_at").defaultNow().notNull(),
+}, (t) => [index("guests_cleanup_idx").on(t.cleanupId)]);
+
 export const photos = pgTable("photos", {
   id: text("id").primaryKey(),
   cleanupId: text("cleanup_id").references(() => cleanups.id, { onDelete: "cascade" }),

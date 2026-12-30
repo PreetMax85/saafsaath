@@ -35,6 +35,11 @@ export const checkIn = async (id: string, code: unknown) => act((db, me) => S.ch
 export const markHere = async (id: string, userId: string) => act((db, me) => S.markHere(db, me, String(id), String(userId)));
 export const checkOut = async (id: string) => act((db, me) => S.checkOut(db, me, String(id)));
 export const comeBack = async (id: string) => act((db, me) => S.comeBack(db, me, String(id)));
+export const editCleanup = async (id: string, input: unknown) => act((db, me) => S.editCleanup(db, me, String(id), input));
+export const addTime = async (id: string) => act((db, me) => S.addTime(db, me, String(id)));
+export const acceptAll = async (id: string) => act((db, me) => S.acceptAll(db, me, String(id)));
+export const addGuest = async (id: string, name: unknown) => act((db, me) => S.addGuest(db, me, String(id), name));
+export const removeGuest = async (id: string, guestId: string) => act((db, me) => S.removeGuest(db, me, String(id), String(guestId)));
 export const finishCleanup = async (id: string, input: unknown) => act((db, me) => S.finishCleanup(db, me, String(id), input));
 export const cancelCleanup = async (id: string, reason: string) => act((db, me) => S.cancelCleanup(db, me, String(id), reason));
 export const postMessage = async (id: string, body: string) => act((db, me) => S.postMessage(db, me, String(id), body));

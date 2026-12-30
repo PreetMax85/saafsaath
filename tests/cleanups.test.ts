@@ -335,3 +335,87 @@ describe("round 1 volunteer findings", () => {
     expect((await S.listOpen(db, null, T0))[0].hostFace).toBe("f3");
   });
 });
+
+describe("round 1 host findings", () => {
+  const day = 24 * 60;
+  const drive = { ...live, startsAt: plus(3 * day).toISOString(), minutes: 120, capacity: 3 };
+  const edit = { title: live.title, meetingPoint: live.meetingPoint, note: "", capacity: 3 };
+  const news = async (p: Actor) => (await C.listNotifications(db, p)).map((n) => n.body).join("\n");
+
+  it("lets only the host change a drive, and tells people without giving the place away", async () => {
+    const id = await S.createCleanup(db, host, "drive", { ...drive, needsApproval: true }, T0);
+    await S.joinCleanup(db, asha, id, [], T0);
+    await expect(S.editCleanup(db, asha, id, edit, T0)).rejects.toThrow("Only the host");
+    await S.editCleanup(db, host, id, { ...edit, meetingPoint: "By the red shop", startsAt: plus(4 * day).toISOString(), lat: 18.56, lng: 73.79 }, T0);
+    const c = (await S.getCleanup(db, asha, id, T0))!;
+    expect(+c.startsAt).toBe(+plus(4 * day));
+    expect(+c.endsAt - +c.startsAt).toBe(120 * 60_000);
+    expect(JSON.stringify(c)).not.toMatch(/18\.56,|red shop/);
+    expect(await news(asha)).toContain("has changed");
+    expect(await news(asha)).not.toContain("red shop");
+    await S.answerRequest(db, host, id, asha.id, true, T0);
+    await expect(S.editCleanup(db, host, id, { ...edit, capacity: 1 }, T0)).rejects.toThrow("already in");
+    await expect(S.editCleanup(db, host, id, { ...edit, startsAt: plus(-5).toISOString() }, T0)).rejects.toThrow("future");
+  });
+  it("can't move the time or place of a cleanup that's running", async () => {
+    const id = await S.createCleanup(db, host, "live", live, T0);
+    await S.editCleanup(db, host, id, { ...edit, startsAt: plus(day).toISOString(), lat: 18.6, lng: 73.7, minutes: 480 }, plus(5));
+    const c = (await S.getCleanup(db, host, id, plus(5)))!;
+    expect([+c.startsAt, +c.endsAt, c.exact!.lat]).toEqual([+T0, +plus(60), HERE.lat]);
+  });
+  it("adds time, also just after it ran out, so late people can check in", async () => {
+    const id = await S.createCleanup(db, host, "live", live, T0), code = await codeOf(id);
+    await S.joinCleanup(db, asha, id, [], T0);
+    await expect(S.checkIn(db, asha, id, code, plus(65))).rejects.toThrow();
+    await expect(S.addTime(db, asha, id, plus(65))).rejects.toThrow("Only the host");
+    await S.addTime(db, host, id, plus(65));
+    await S.checkIn(db, asha, id, code, plus(66));
+    await expect(S.addTime(db, host, id, plus(95 + 121))).rejects.toThrow("too late");
+  });
+  it("never puts someone in two places when time is added", async () => {
+    const id = await S.createCleanup(db, host, "live", live, T0);
+    await S.joinCleanup(db, asha, id, [], T0);
+    await S.checkIn(db, asha, id, await codeOf(id), T0);
+    await S.createCleanup(db, asha, "live", live, plus(65));
+    await S.addTime(db, host, id, plus(70));
+    expect((await S.getCleanup(db, asha, id, plus(71)))!.myStatus).toBe("left");
+  });
+  it("credits a forgotten check-in with the minimum, without verifying anything", async () => {
+    const id = await S.createCleanup(db, host, "live", live, T0);
+    await S.joinCleanup(db, asha, id, [], T0);
+    await S.markHere(db, host, id, asha.id, plus(70));
+    await S.finishCleanup(db, host, id, finish, plus(75));
+    const c = (await S.getCleanup(db, asha, id, plus(76)))!;
+    expect([c.award?.minutes, c.verified]).toEqual([15, false]);
+  });
+  it("counts guests without accounts, names them only to the host, and gives no points", async () => {
+    const id = await S.createCleanup(db, host, "live", live, T0);
+    await S.joinCleanup(db, asha, id, [], T0);
+    await expect(S.addGuest(db, asha, id, "Friend", plus(5))).rejects.toThrow("Only the host");
+    await S.addGuest(db, host, id, "Guest Kumar 42", plus(5));
+    for (const v of [asha, null]) expect(JSON.stringify(await S.getCleanup(db, v, id, plus(6)))).not.toContain("Kumar");
+    expect((await S.getCleanup(db, asha, id, plus(6)))!.guestCount).toBe(1);
+    expect(await S.attendance(db, asha, id, plus(6))).toBeNull();
+    const res = await S.finishCleanup(db, host, id, finish, plus(30));
+    expect(res.verified).toBe(false);
+    expect((await S.getCleanup(db, null, id, plus(31)))!.going).toBe(2);
+    const list = (await S.attendance(db, host, id, plus(31)))!.rows;
+    expect(list.map((r) => [r.name, r.came, r.minutes])).toEqual([["Asha", false, null], ["Host", true, 30], ["Guest Kumar 42", true, null]]);
+    await C.deleteAccount(db, host);
+    expect((await S.getCleanup(db, null, id, plus(32)))!.going).toBe(2);
+  });
+  it("accepts everyone in order until it's full", async () => {
+    const id = await S.createCleanup(db, host, "drive", { ...drive, capacity: 2, needsApproval: true }, T0);
+    await S.joinCleanup(db, ravi, id, [], T0);
+    await S.joinCleanup(db, asha, id, [], plus(1));
+    await expect(S.acceptAll(db, asha, id, plus(2))).rejects.toThrow("Only the host");
+    expect(await S.acceptAll(db, host, id, plus(2))).toBe(1);
+    expect((await S.getCleanup(db, ravi, id, plus(2)))!.myStatus).toBe("joined");
+    expect((await S.getCleanup(db, asha, id, plus(2)))!.myStatus).toBe("pending");
+  });
+  it("keeps the planned length when a drive starts late", async () => {
+    const id = await S.createCleanup(db, host, "drive", drive, T0);
+    await S.startCleanup(db, host, id, plus(3 * day + 40));
+    expect(+(await S.getCleanup(db, host, id, plus(3 * day + 41)))!.endsAt).toBe(+plus(3 * day + 160));
+  });
+});

@@ -26,7 +26,9 @@ async function build() {
     trustedOrigins: [process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL].filter(Boolean).map((h) => `https://${h}`),
     emailAndPassword: { enabled: true, minPasswordLength: 8 },
     socialProviders: google,
-    rateLimit: { storage: "database" },
+    // The library allows 3 tries per 10 seconds from one address, which locks out a class on college Wi-Fi.
+    // These allow a burst of about the same size as those limits add up to over five minutes.
+    rateLimit: { storage: "database", customRules: { "/sign-up/email": { window: 300, max: 100 }, "/sign-in/email": { window: 300, max: 90 } } },
     // Vercel sets this header itself, so a caller can't fake a new address to dodge the login limit.
     advanced: process.env.VERCEL ? { ipAddress: { ipAddressHeaders: ["x-vercel-forwarded-for"] } } : undefined,
     // Names are changed through updateProfile, which validates them and checks for suspension.

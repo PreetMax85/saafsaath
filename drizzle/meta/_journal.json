@@ -15,6 +15,13 @@
       "when": 1798608389245,
       "tag": "0001_safer_checkin",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798615021329,
+      "tag": "0002_guests",
+      "breakpoints": true
     }
   ]
 }

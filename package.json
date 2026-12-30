@@ -13,7 +13,7 @@
     "db:migrate": "tsx --env-file-if-exists=.env scripts/migrate.ts",
     "db:seed": "tsx --env-file-if-exists=.env scripts/seed.mts",
     "postinstall": "node scripts/copy-map-worker.mjs",
-    "e2e": "node e2e/core-loop.cjs",
+    "e2e": "node e2e/core-loop.cjs && node e2e/host.cjs",
     "db:demo": "tsx --env-file-if-exists=.env scripts/demo.mts"
   },
   "dependencies": {

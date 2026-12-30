@@ -4,7 +4,7 @@ import { and, count, countDistinct, desc, eq, gt, gte, inArray, isNull, sql, sum
 import { z } from "zod";
 import type { DB } from "@/db";
 import {
-  account, blocks, cleanups, crewMembers, crews, messages, notifications, participants, photos, pointEvents, reports, session, spots, user,
+  account, blocks, cleanups, crewMembers, crews, guests, messages, notifications, participants, photos, pointEvents, reports, session, spots, user,
 } from "@/db/schema";
 import { FACES, faceOf } from "@/lib/art";
 import { AREA_NAMES, areaFor, distanceM } from "@/domain/geo";
@@ -358,6 +358,7 @@ export async function deleteAccount(db: DB, me: Actor) {
     await tx.delete(crewMembers).where(eq(crewMembers.userId, me.id));
     await tx.delete(notifications).where(eq(notifications.userId, me.id));
     await tx.delete(messages).where(eq(messages.userId, me.id));
+    await tx.update(guests).set({ name: "Guest" }).where(inArray(guests.cleanupId, tx.select({ id: cleanups.id }).from(cleanups).where(eq(cleanups.hostId, me.id))));
     await tx.delete(blocks).where(eq(blocks.blockerId, me.id));
     await tx.update(user).set({
       name: "Deleted member", email: `deleted-${me.id}@deleted.invalid`, emailVerified: false, image: null, homeArea: null,

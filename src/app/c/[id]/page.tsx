@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { BadgeCheck, MapPin, Phone } from "lucide-react";
-import { answerRequest, checkOut, comeBack, leaveCleanup, markHere, removePerson, startCleanup } from "@/app/actions";
-import { CancelForm, Chat, CheckInForm, FinishForm, JoinForm } from "@/components/cleanup-client";
+import { acceptAll, addTime, answerRequest, checkOut, comeBack, leaveCleanup, markHere, removeGuest, removePerson, startCleanup } from "@/app/actions";
+import { AddGuest, CancelForm, Chat, CheckInForm, FinishForm, JoinForm } from "@/components/cleanup-client";
 import { Avatar } from "@/components/avatar";
 import { MapView } from "@/components/map";
 import { ActButton, AutoRefresh, PhotoButton, ReportButton, ShareButton } from "@/components/ui";
@@ -35,6 +35,9 @@ export default async function CleanupPage({ params }: PageProps<"/c/[id]">) {
   const running = c.phase === "active" || c.phase === "wrapup";
   const onSite = c.myStatus === "here" || c.myStatus === "left";
   const full = c.going >= c.capacity;
+  const arrived = c.people.filter((p) => p.checkedInAt).length + c.guestCount;
+  // While it's running, the host needs to see who is still missing.
+  const people = c.isHost && running ? [...c.people].sort((a, b) => Number(!!a.checkedInAt) - Number(!!b.checkedInAt)) : c.people;
 
   return (
     <>
@@ -63,7 +66,8 @@ export default async function CleanupPage({ params }: PageProps<"/c/[id]">) {
           : !me.safetyAcceptedAt ? <Link className="btn btn-go w-full text-lg" href={`/safety?next=${here}`}>Read the safety rules and join</Link>
           : <JoinForm id={c.id} needed={c.gearNeeded} approval={c.needsApproval} />)}
 
-        {c.myStatus === "pending" && <div className="card p-5"><h2>Waiting for {c.host.name.split(" ")[0]}</h2><p className="mb-3 mt-1">You&apos;ll see the exact meeting point here once they say yes.</p><ActButton action={leaveCleanup.bind(null, c.id)}>Withdraw request</ActButton></div>}
+        {c.myStatus === "pending" && !["upcoming", "due", "active"].includes(c.phase) && <p className="card p-5">The host didn&apos;t answer before this cleanup ended.</p>}
+        {c.myStatus === "pending" && ["upcoming", "due", "active"].includes(c.phase) && <div className="card p-5"><h2>Waiting for {c.host.name.split(" ")[0]}</h2><p className="mb-3 mt-1">You&apos;ll see the exact meeting point here once they say yes.</p><ActButton action={leaveCleanup.bind(null, c.id)}>Withdraw request</ActButton></div>}
         {c.myStatus === "removed" && <p className="card p-5">You&apos;re not part of this cleanup.</p>}
         {c.myStatus === "joined" && !c.isHost && (c.phase === "active" ? <CheckInForm id={c.id} />
           : ["upcoming", "due"].includes(c.phase) && <div className="rounded-[18px] bg-vis p-5"><h2>You&apos;re in</h2><p>Check-in opens when {c.host.name.split(" ")[0]} starts the cleanup.</p></div>)}
@@ -73,18 +77,23 @@ export default async function CleanupPage({ params }: PageProps<"/c/[id]">) {
 
         {c.checkinCode && (
           <section className="overflow-hidden rounded-[18px] bg-ink text-white" aria-label="Check-in code">
-            <div className="kerb" aria-hidden /><div className="p-5"><p>Show this code to people as they arrive</p><p className="num mt-2 text-6xl tracking-[.12em] text-vis">{c.checkinCode}</p></div>
+            <div className="kerb" aria-hidden /><div className="p-5"><p>Show this code to people as they arrive</p><p className="num mt-2 text-6xl tracking-[.12em] text-vis">{c.checkinCode}</p><p className="mt-3 text-lg font-bold">{arrived} here{c.people.length + c.guestCount > arrived && `, ${c.people.length + c.guestCount - arrived} still to come`}</p></div>
           </section>
         )}
 
         {c.inGroup && running && <a href="tel:112" className="btn btn-bad w-full"><Phone size={18} aria-hidden /> Emergency: call 112</a>}
 
+        {c.isHost && running && (
+          <div className="flex flex-wrap items-center gap-3">{c.phase === "wrapup" && <p className="w-full"><strong>Time&apos;s up.</strong> Still going? Add time so late arrivals can check in. Otherwise, finish below.</p>}<ActButton action={addTime.bind(null, c.id)}>Add 30 minutes</ActButton></div>
+        )}
+
         {c.requests.length > 0 && (
-          <section><h2 className="mb-3">Asking to join</h2>
+          <section><div className="mb-3 flex items-center justify-between gap-3"><h2>{plural(c.requests.length, "person", "people")} asking to join</h2>{c.requests.length > 1 && !full && <ActButton className="btn btn-sm" confirm="Accept everyone who's waiting? They'll all see the exact meeting point." action={acceptAll.bind(null, c.id)}>Accept all</ActButton>}</div>
+            {full && <p className="mb-3">You&apos;re full. <Link className="link" href={`${here}/edit`}>Add more places</Link> to accept anyone else.</p>}
             <ul className="space-y-2">{c.requests.map((p) => (
               <li key={p.userId} className="card flex flex-wrap items-center justify-between gap-3 p-4">
                 <span className="flex items-center gap-3"><Avatar name={p.name} face={p.face} /><span><Link className="link" href={`/u/${p.userId}`}>{p.name}</Link>{p.crew && <span className="hint block">{p.crew}</span>}{p.bringing.length > 0 && <span className="hint block">Bringing {p.bringing.map((g) => GEAR[g].toLowerCase()).join(", ")}</span>}</span></span>
-                <span className="flex gap-2"><ActButton className="btn btn-go btn-sm" action={answerRequest.bind(null, c.id, p.userId, true)}>Accept</ActButton><ActButton className="btn btn-sm" action={answerRequest.bind(null, c.id, p.userId, false)}>Decline</ActButton></span>
+                <span className="flex gap-2">{!full && <ActButton className="btn btn-go btn-sm" action={answerRequest.bind(null, c.id, p.userId, true)}>Accept</ActButton>}<ActButton className="btn btn-sm" action={answerRequest.bind(null, c.id, p.userId, false)}>Decline</ActButton></span>
               </li>))}</ul></section>
         )}
 
@@ -113,15 +122,21 @@ export default async function CleanupPage({ params }: PageProps<"/c/[id]">) {
           {c.phase !== "done" && <Row k="Going">{c.going} of {c.capacity}</Row>}
           {c.gearNeeded.length > 0 && c.phase !== "done" && <Row k="Could use">{c.gearNeeded.map((g) => GEAR[g]).join(", ")}</Row>}
         </dl>
+        {c.isHost && ["upcoming", "due", "active"].includes(c.phase) && <Link className="btn w-full" href={`${here}/edit`}>Change the details</Link>}
         {c.people.length > 0 && (
           <section><h2 className="mb-2">Who&apos;s {c.phase === "done" ? "in the group" : "coming"}</h2>
-            <ul className="card divide-y divide-line px-4">{c.people.map((p) => (
+            <ul className="card divide-y divide-line px-4">{people.map((p) => (
               <li key={p.userId} className="flex items-center justify-between gap-2 py-2.5">
                 <span className="flex items-center gap-3"><Avatar name={p.name} face={p.face} size={40} /><span><Link href={`/u/${p.userId}`} className="font-semibold hover:underline">{p.name}</Link>{p.bringing.length > 0 && <span className="hint block">Bringing {p.bringing.map((g) => GEAR[g].toLowerCase()).join(", ")}</span>}</span></span>
-                <span className="flex items-center gap-2 text-sm">{p.checkedInAt ? (c.phase === "done" ? "Came" : p.status === "here" ? <strong className="text-leaf">Here</strong> : "Left") : ""}
-                  {c.isHost && c.phase === "active" && p.status === "joined" && <ActButton className="link text-sm" action={markHere.bind(null, c.id, p.userId)}>Mark as here</ActButton>}
-                  {c.isHost && p.userId !== c.host.id && c.phase !== "done" && <ActButton className="link text-sm" confirm={`Remove ${p.name}? They can't rejoin.`} action={removePerson.bind(null, c.id, p.userId)}>Remove</ActButton>}</span>
-              </li>))}</ul></section>
+                <span className="flex items-center gap-2 text-sm">{p.checkedInAt ? (c.phase === "done" ? <>Came{c.isHost && c.host.id !== p.userId && (p.checkinMethod === "code" ? ", used code" : ", you marked them")}</> : p.status === "here" ? <strong className="text-leaf">Here</strong> : "Left") : c.phase === "done" ? "Didn't come" : ""}
+                  {c.isHost && running && p.status === "joined" && <ActButton className="link text-sm" confirm={c.phase === "wrapup" ? `Did ${p.name} come? They'll get credit for ${RULES.minMinutes} minutes.` : undefined} action={markHere.bind(null, c.id, p.userId)}>{c.phase === "wrapup" ? "They came" : "Mark as here"}</ActButton>}
+                  {c.isHost && p.userId !== c.host.id && ["upcoming", "due", "active", "wrapup"].includes(c.phase) && <ActButton className="link text-sm" confirm={`Remove ${p.name}? They can't rejoin.`} action={removePerson.bind(null, c.id, p.userId)}>Remove</ActButton>}</span>
+              </li>))}
+              {c.guests.map((g) => <li key={g.id} className="flex items-center justify-between gap-2 py-2.5"><span>{g.name}<span className="hint block">No account, only you see this name</span></span>{running && <ActButton className="link text-sm" action={removeGuest.bind(null, c.id, g.id)}>Remove</ActButton>}</li>)}
+              {!c.isHost && c.guestCount > 0 && <li className="hint py-3">And {plural(c.guestCount, "person", "people")} without an account</li>}
+            </ul>
+            {c.isHost && running && <AddGuest id={c.id} />}
+            {c.isHost && (running || c.phase === "done") && <a className="btn mt-3 w-full" href={`${here}/attendance`} download>Download attendance list</a>}</section>
         )}
         <div className="flex flex-wrap gap-2">
           <ShareButton path={here} className="btn btn-sm" text={c.phase === "done" ? `We collected ${plural(c.bags ?? 0, "bag")} in ${c.area}.` : `Come clean with us in ${c.area}, ${fmtWhen(c.startsAt)}.`} />
