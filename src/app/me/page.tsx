@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { unblockUser } from "@/app/actions";
-import { CrewForm, LogOut, MarkRead, ProfileForm } from "@/components/me-client";
+import { CrewForm, DeleteAccount, LogOut, MarkRead, ProfileForm } from "@/components/me-client";
 import { ProfileView } from "@/components/profile";
 import { ActButton } from "@/components/ui";
 import { getDb } from "@/db";
@@ -14,7 +14,7 @@ export const metadata: Metadata = { title: "You" };
 export default async function Me() {
   const me = await requireViewer("/me");
   const db = await getDb();
-  const [p, notes, upcoming, crews, blocked] = await Promise.all([getProfile(db, me.id), listNotifications(db, me), myUpcoming(db, me), listCrews(db), listBlocked(db, me)]);
+  const [p, notes, upcoming, crews, blocked] = await Promise.all([getProfile(db, me, me.id), listNotifications(db, me), myUpcoming(db, me), listCrews(db), listBlocked(db, me)]);
   return (
     <div className="mx-auto max-w-2xl space-y-8 px-4 py-6">
       {upcoming.length > 0 && <section><h2 className="mb-3">Coming up</h2><ul className="space-y-2">{upcoming.map((u) => <li key={u.id}><Link href={`/c/${u.id}`} className="card flex justify-between gap-3 p-4 hover:border-ink"><span className="font-semibold">{u.title}<span className="hint block font-normal">{u.area}</span></span><span className="text-right">{u.mine === "pending" ? "Waiting for host" : u.phase === "active" ? "On now" : u.phase === "wrapup" ? "Time's up" : fmtWhen(u.startsAt)}</span></Link></li>)}</ul></section>}
@@ -24,6 +24,7 @@ export default async function Me() {
       <section><h2 className="mb-3">Your details</h2><div className="card p-5"><ProfileForm name={me.name} area={me.homeArea} /></div></section>
       {blocked.length > 0 && <section><h2 className="mb-3">Blocked people</h2><ul className="card divide-y divide-line px-4">{blocked.map((b) => <li key={b.id} className="flex items-center justify-between py-2">{b.name}<ActButton className="btn btn-sm" action={unblockUser.bind(null, b.id)}>Unblock</ActButton></li>)}</ul></section>}
       <div className="flex flex-wrap items-center gap-4"><LogOut /><Link className="link" href="/safety">Safety rules</Link>{me.role === "moderator" && <Link className="link" href="/admin">Moderation</Link>}</div>
+      <DeleteAccount />
     </div>
   );
 }

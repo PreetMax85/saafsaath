@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { APIError } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
@@ -24,6 +25,21 @@ async function build() {
     emailAndPassword: { enabled: true, minPasswordLength: 8 },
     socialProviders: google,
     rateLimit: { storage: "database" },
+    // Vercel sets this header itself, so a caller can't fake a new address to dodge the login limit.
+    advanced: process.env.VERCEL ? { ipAddress: { ipAddressHeaders: ["x-vercel-forwarded-for"] } } : undefined,
+    // Names are changed through updateProfile, which validates them and checks for suspension.
+    disabledPaths: ["/update-user"],
+    databaseHooks: {
+      user: {
+        create: {
+          before: async (u) => {
+            const name = u.name.trim();
+            if (name.length < 2 || name.length > 60) throw new APIError("BAD_REQUEST", { message: "Use a name between 2 and 60 characters." });
+            return { data: { ...u, name } };
+          },
+        },
+      },
+    },
     // role, suspendedAt and the rest are deliberately not accepted from sign-up input.
     plugins: [nextCookies()],
   });

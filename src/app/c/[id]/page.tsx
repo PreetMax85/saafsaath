@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { BadgeCheck, MapPin, Phone } from "lucide-react";
-import { answerRequest, checkOut, leaveCleanup, removePerson, startCleanup } from "@/app/actions";
+import { answerRequest, checkOut, leaveCleanup, markHere, removePerson, startCleanup } from "@/app/actions";
 import { CancelForm, Chat, CheckInForm, FinishForm, JoinForm } from "@/components/cleanup-client";
 import { MapView } from "@/components/map";
 import { ActButton, AutoRefresh, PhotoButton, ReportButton, ShareButton } from "@/components/ui";
@@ -41,7 +41,7 @@ export default async function CleanupPage({ params }: PageProps<"/c/[id]">) {
         <div>
           <p className={`flex items-center gap-2 font-semibold ${c.phase === "active" ? "text-live" : ""}`}>{c.phase === "active" && <span className="pulse size-2.5 rounded-full bg-live" aria-hidden />}{heading(c)}</p>
           <h1 className="mt-1">{c.title}</h1>
-          <p className="mt-2">{c.area}. Hosted by <Link className="link" href={`/u/${c.host.id}`}>{c.host.name}</Link>, {c.host.done ? plural(c.host.done, "verified cleanup") : "first time hosting"}.</p>
+          <p className="mt-2">{c.area}. Hosted by {c.host.id ? <Link className="link" href={`/u/${c.host.id}`}>{c.host.name}</Link> : c.host.name}, {c.host.done ? plural(c.host.done, "verified cleanup") : "first time hosting"}.</p>
           {c.cancelReason && <p className="mt-3 rounded-xl bg-live-soft p-4">{c.cancelReason}</p>}
           {c.note && <p className="mt-3 whitespace-pre-line">{c.note}</p>}
         </div>
@@ -113,13 +113,14 @@ export default async function CleanupPage({ params }: PageProps<"/c/[id]">) {
               <li key={p.userId} className="flex items-center justify-between gap-2 py-2.5">
                 <span><Link href={`/u/${p.userId}`} className="font-semibold hover:underline">{p.name}</Link>{p.bringing.length > 0 && <span className="hint block">Bringing {p.bringing.map((g) => GEAR[g].toLowerCase()).join(", ")}</span>}</span>
                 <span className="flex items-center gap-2 text-sm">{p.checkedInAt ? (c.phase === "done" ? "Came" : p.status === "here" ? <strong className="text-leaf">Here</strong> : "Left") : ""}
+                  {c.isHost && c.phase === "active" && p.status === "joined" && <ActButton className="link text-sm" action={markHere.bind(null, c.id, p.userId)}>Mark as here</ActButton>}
                   {c.isHost && p.userId !== c.host.id && c.phase !== "done" && <ActButton className="link text-sm" confirm={`Remove ${p.name}? They can't rejoin.`} action={removePerson.bind(null, c.id, p.userId)}>Remove</ActButton>}</span>
               </li>))}</ul></section>
         )}
         {c.inGroup && running && <a href="tel:112" className="btn btn-bad w-full"><Phone size={18} aria-hidden /> Emergency: call 112</a>}
         <div className="flex flex-wrap gap-2">
           <ShareButton path={here} className="btn btn-sm" text={c.phase === "done" ? `We collected ${plural(c.bags ?? 0, "bag")} in ${c.area}.` : `Come clean with us in ${c.area}, ${fmtWhen(c.startsAt)}.`} />
-          {me && !c.isHost && <ReportButton type="cleanup" id={c.id} ownerId={c.host.id} ownerName={c.host.name} />}
+          {me && !c.isHost && <ReportButton type="cleanup" id={c.id} ownerId={c.host.id ?? undefined} ownerName={c.host.name} />}
         </div>
         {c.myStatus === "joined" && !c.isHost && ["upcoming", "due", "active"].includes(c.phase) && <ActButton className="link" confirm="Give up your place?" action={leaveCleanup.bind(null, c.id)}>I can&apos;t make it</ActButton>}
         {c.isHost && ["upcoming", "due", "active"].includes(c.phase) && <CancelForm id={c.id} />}
@@ -150,7 +151,7 @@ function Impact({ c }: { c: CleanupView }) {
         <div className="p-6">
           <p className="num text-7xl text-vis">{c.bags}</p><p className="text-xl font-semibold">{c.bags === 1 ? "bag" : "bags"} off the street{c.weightKg ? `, about ${c.weightKg} kg` : ""}</p>
           <p className="mt-4">{plural(c.going, "person", "people")}, {fmtDuration(c.minutes)} of cleaning in total.{c.disposal && ` ${DISPOSAL[c.disposal]}.`}</p>
-          <p className="mt-3 flex items-center gap-2">{c.verified ? <><BadgeCheck size={20} className="text-vis" aria-hidden /> Verified: two or more people and both photos</> : "Self-reported, so it doesn't count towards rankings"}</p>
+          <p className="mt-3 flex items-center gap-2">{c.verified ? <><BadgeCheck size={20} className="text-vis" aria-hidden /> Verified: two or more people checked in, and both photos</> : "Self-reported, so it doesn't count towards rankings"}</p>
         </div>
       </section>
       {c.recap && <blockquote className="border-l-4 border-vis pl-4 text-lg">{c.recap}</blockquote>}

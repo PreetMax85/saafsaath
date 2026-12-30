@@ -155,9 +155,13 @@ export const participants = pgTable("participants", {
   bringing: jsonb("bringing").$type<Gear[]>().notNull(),
   joinedAt: at("joined_at").defaultNow().notNull(),
   checkedInAt: at("checked_in_at"),
-  checkinMethod: text("checkin_method").$type<"location" | "code" | "host">(),
+  checkinMethod: text("checkin_method").$type<"code" | "host">(),
   checkedOutAt: at("checked_out_at"),
   shoutout: text("shoutout"),
+  /** Wrong check-in codes entered, so the code can't be guessed. */
+  codeTries: integer("code_tries").default(0).notNull(),
+  /** Times this person has joined, so join-and-leave can't be used to pester a host. */
+  joins: integer("joins").default(1).notNull(),
 }, (t) => [
   primaryKey({ columns: [t.cleanupId, t.userId] }),
   index("participants_user_idx").on(t.userId),
@@ -209,7 +213,7 @@ export const pointEvents = pgTable("point_events", {
 export const reports = pgTable("reports", {
   id: text("id").primaryKey(),
   reporterId: text("reporter_id").notNull().references(() => user.id),
-  targetType: text("target_type").$type<"cleanup" | "user" | "message" | "spot">().notNull(),
+  targetType: text("target_type").$type<"cleanup" | "user" | "message" | "spot" | "crew">().notNull(),
   targetId: text("target_id").notNull(),
   reason: text("reason").notNull(),
   details: text("details").default("").notNull(),

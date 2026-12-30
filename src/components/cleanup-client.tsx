@@ -23,31 +23,20 @@ export function JoinForm({ id, needed, approval }: { id: string; needed: Gear[];
 }
 
 export function CheckInForm({ id }: { id: string }) {
-  const { pending, error, run, setError } = useAct();
-  const [finding, setFinding] = useState(false);
+  const { pending, error, run } = useAct();
   const [code, setCode] = useState("");
-  const byLocation = () => {
-    setFinding(true); setError("");
-    navigator.geolocation.getCurrentPosition(
-      (p) => { setFinding(false); run(() => checkIn(id, { lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy })); },
-      () => { setFinding(false); setError("We couldn't get your location. Ask the host for the code instead."); },
-      { enableHighAccuracy: true, timeout: 15_000 },
-    );
-  };
   return (
-    <div className="card space-y-4 border-2 border-ink p-5">
+    <form className="card space-y-3 border-2 border-ink p-5" onSubmit={(e) => { e.preventDefault(); run(() => checkIn(id, code)); }}>
       <h2>Are you there?</h2>
-      <button type="button" className="btn btn-go w-full text-lg" disabled={pending || finding} onClick={byLocation}>{finding ? "Finding you…" : "Check in with my location"}</button>
-      <form className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); run(() => checkIn(id, { code })); }}>
-        <label className="flex-1"><span className="label">Or type the host&apos;s code</span><input className="field num text-xl tracking-widest" inputMode="numeric" autoComplete="off" pattern="\d{6}" maxLength={6} required value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} /></label>
-        <button className="btn" disabled={pending}>Check in</button>
-      </form>
+      <label className="block"><span className="label">Type the code on the host&apos;s phone</span><input className="field num text-3xl tracking-widest" inputMode="numeric" autoComplete="off" pattern="\d{6}" maxLength={6} required value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} /></label>
+      <button className="btn btn-go w-full text-lg" disabled={pending}>{pending ? "Checking…" : "Check in"}</button>
+      <p className="hint">Phone trouble? Ask the host to mark you as here.</p>
       <ErrorText>{error}</ErrorText>
-    </div>
+    </form>
   );
 }
 
-export function FinishForm({ id, people, photoKinds }: { id: string; people: { userId: string; name: string }[]; photoKinds: { before: boolean; after: boolean } }) {
+export function FinishForm({ id, people, photoKinds }: { id: string; people: { userId: string; name: string; checkinMethod: string | null }[]; photoKinds: { before: boolean; after: boolean } }) {
   const { pending, error, run, setError } = useAct();
   const [bags, setBags] = useState("");
   const [weight, setWeight] = useState("");
@@ -55,7 +44,7 @@ export function FinishForm({ id, people, photoKinds }: { id: string; people: { u
   const [recap, setRecap] = useState("");
   const [shout, setShout] = useState<Record<string, string>>({});
   const limit = shoutoutLimit(people.length + 1);
-  const missing = [!photoKinds.before && "a before photo", !photoKinds.after && "an after photo", people.length === 0 && "someone else checked in"].filter(Boolean);
+  const missing = [!photoKinds.before && "a before photo", !photoKinds.after && "an after photo", !people.some((p) => p.checkinMethod === "code") && "someone else checked in with the code"].filter(Boolean);
   return (
     <div className="space-y-5">
       {missing.length > 0 && <p className="rounded-xl bg-live-soft p-3">You can finish now, but it won&apos;t count towards rankings without {missing.join(" and ")}.</p>}

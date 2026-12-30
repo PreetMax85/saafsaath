@@ -4,6 +4,7 @@ const f = (o: Intl.DateTimeFormatOptions) => { const x = new Intl.DateTimeFormat
 export const fmtTime = f({ hour: "numeric", minute: "2-digit" });
 export const fmtDay = f({ weekday: "short", day: "numeric", month: "short" });
 export const fmtDate = f({ day: "numeric", month: "short", year: "numeric" });
+export const fmtMonth = f({ month: "long", year: "numeric" });
 const dayKey = f({ year: "numeric", month: "2-digit", day: "2-digit" });
 
 export function fmtWhen(d: D, now = new Date()) {

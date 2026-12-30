@@ -73,12 +73,13 @@ const run = Date.now().toString(36);
   await guest.getByText("Secret blue gate").waitFor({ timeout: 20_000 });
   step("guest asks to join and sees the place only once accepted");
 
-  await guest.getByRole("button", { name: "Check in with my location" }).click();
+  await guest.getByLabel("Type the code on the host's phone").fill(code);
+  await guest.getByRole("button", { name: "Check in" }).click();
   await guest.getByRole("button", { name: "I'm leaving now" }).waitFor();
   await guest.getByLabel("Message").fill("I'm here, orange cap");
   await guest.getByRole("button", { name: "Send" }).click();
   await host.getByText("I'm here, orange cap").waitFor({ timeout: 20_000 });
-  step("guest checks in by location and chats");
+  step("guest checks in with the code and chats");
 
   await upload(host, "before");
   await upload(host, "after");
@@ -87,6 +88,7 @@ const run = Date.now().toString(36);
   await host.getByText("Handed to waste collectors").click();
   await host.getByRole("button", { name: "Finish cleanup" }).click();
   await host.getByText("bags off the street").waitFor();
+  await host.getByText("Verified: two or more").or(host.getByText("Self-reported")).waitFor();
   step("host adds photos and finishes");
 
   await stranger.goto(url);
@@ -95,6 +97,29 @@ const run = Date.now().toString(36);
   const og = await stranger.request.get(`${url}/opengraph-image`);
   assert.equal(og.headers()["content-type"], "image/png");
   step("the result page is public, still without the exact place");
+
+  // Everything below is about what the server sends, not what the page shows.
+  await stranger.goto(BASE);
+  assert(!/\/u\//.test(await stranger.content()));
+  const spot = await stranger.locator('a[href^="/spots/"]:not([href$="new"])').first().getAttribute("href").catch(() => null);
+  if (spot) {
+    const raw = await (await stranger.request.get(BASE + spot)).text();
+    assert(!raw.includes("reporterId") && !raw.includes("demo-"));
+  }
+  const put = await stranger.request.post(`${BASE}/api/auth/sign-up/email`, { headers: { origin: BASE }, data: { name: "x".repeat(20000), email: `long-${run}@example.com`, password: "a-long-password" } });
+  assert.equal(put.status(), 400);
+  const rename = await guest.request.post(`${BASE}/api/auth/update-user`, { headers: { origin: BASE }, data: { name: "x" } });
+  assert.equal(rename.status(), 404);
+  step("page source and auth endpoints hold up");
+
+  await guest.goto(`${BASE}/me`);
+  await guest.getByText("Delete my account").first().click();
+  await guest.getByRole("button", { name: "Delete my account" }).click();
+  await guest.waitForURL(`${BASE}/`);
+  await guest.getByText("Free for an hour?").waitFor();
+  await host.goto(url);
+  assert(!(await host.content()).includes("Guestia"));
+  step("guest deletes their account and their name is gone");
 
   assert.deepEqual(problems, []);
   await browser.close();

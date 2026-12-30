@@ -15,7 +15,9 @@ export const RULES = {
   rankedPerDay: 2,
 } as const;
 
-export type Attendance = { userId: string; checkedInAt: Date; checkedOutAt: Date; shoutout: boolean };
+export type Attendance = { userId: string; checkedInAt: Date; checkedOutAt: Date; shoutout: boolean;
+  /** The host, or someone who typed the code shown on the host's phone. */
+  proven: boolean };
 export type Finished = {
   hostId: string;
   startedAt: Date;
@@ -34,9 +36,9 @@ export function minutesAt(f: Finished, a: Attendance) {
   return Math.max(0, Math.floor((to - from) / 60_000));
 }
 
-/** Two people who really stayed, plus both photos. */
+/** Two people proven to be there who really stayed, plus both photos. */
 export function isVerified(f: Finished) {
-  const stayed = f.attendance.filter((a) => minutesAt(f, a) >= RULES.minMinutes);
+  const stayed = f.attendance.filter((a) => a.proven && minutesAt(f, a) >= RULES.minMinutes);
   return stayed.length >= 2 && f.hasBefore && f.hasAfter;
 }
 
@@ -69,6 +71,9 @@ export const LEVELS = [
   { at: 800, name: "Area lead" },
   { at: 2000, name: "City keeper" },
 ] as const;
+
+/** Above this, a bag count is a typo or a fib. */
+export const maxBags = (people: number) => Math.max(20, people * 10);
 
 export function levelFor(points: number) {
   const i = LEVELS.findLastIndex((l) => points >= l.at);

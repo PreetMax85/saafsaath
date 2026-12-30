@@ -12,6 +12,7 @@ beforeEach(async () => {
   db = await testDb();
   host = await person(db, "Host"); asha = await person(db, "Asha"); ravi = await person(db, "Ravi");
 });
+const codeOf = async (id: string, h = host, at = T0) => (await S.getCleanup(db, h, id, at))!.checkinCode!;
 const finish = { bags: 4, disposal: "collector" };
 
 describe("location privacy", () => {
@@ -39,7 +40,7 @@ describe("location privacy", () => {
   });
   it("keeps photos private until the cleanup is done", async () => {
     const id = await S.createCleanup(db, host, "live", live, T0);
-    const pid = await C.addPhoto(db, host, { cleanupId: id, kind: "before" }, jpeg("a"), plus(1));
+    const pid = await C.addPhoto(db, host, { cleanupId: id, kind: "before" }, await jpeg("a"), plus(1));
     expect(await C.readPhoto(db, null, pid)).toBeNull();
     await S.finishCleanup(db, host, id, finish, plus(30));
     expect((await C.readPhoto(db, null, pid))?.isPublic).toBe(true);
@@ -71,37 +72,39 @@ describe("joining", () => {
 });
 
 describe("on the ground", () => {
-  it("checks in by distance or by code", async () => {
+  it("checks in only with the host's code, and stops guessing", async () => {
     const id = await S.createCleanup(db, host, "live", live, T0);
-    await expect(S.checkIn(db, asha, id, { ...HERE, accuracy: 10 }, T0)).rejects.toThrow("Join");
+    await expect(S.checkIn(db, asha, id, "123456", T0)).rejects.toThrow("Join");
     await S.joinCleanup(db, asha, id, [], T0); await S.joinCleanup(db, ravi, id, [], T0);
-    await expect(S.checkIn(db, asha, id, { lat: 18.52, lng: 73.8077, accuracy: 10 }, T0)).rejects.toThrow("1.4 km");
-    await expect(S.checkIn(db, asha, id, { ...HERE, accuracy: 5000 }, T0)).rejects.toThrow("precise");
-    await S.checkIn(db, asha, id, { ...HERE, accuracy: 10 }, T0);
-    const code = (await S.getCleanup(db, host, id, T0))!.checkinCode!;
-    await expect(S.checkIn(db, ravi, id, { code: code === "000000" ? "111111" : "000000" }, T0)).rejects.toThrow("match");
-    await S.checkIn(db, ravi, id, { code }, T0);
+    const code = await codeOf(id);
+    const wrong = code === "000000" ? "111111" : "000000";
+    await expect(S.checkIn(db, asha, id, { ...HERE, accuracy: 10 }, T0)).rejects.toThrow();
+    for (let i = 0; i < 8; i++) await expect(S.checkIn(db, ravi, id, wrong, T0)).rejects.toThrow("match");
+    await expect(S.checkIn(db, ravi, id, code, T0)).rejects.toThrow("Too many");
+    await S.checkIn(db, asha, id, code, T0);
+    await expect(S.markHere(db, asha, id, ravi.id, T0)).rejects.toThrow("host");
+    await S.markHere(db, host, id, ravi.id, T0);
     expect((await S.getCleanup(db, host, id, T0))!.people.map((p) => p.status)).toEqual(["here", "here", "here"]);
   });
   it("runs a whole cleanup and ranks verified work only once", async () => {
     const spot = await C.reportSpot(db, ravi, { ...HERE, place: "Corner by the bus stop", size: "small", hazard: false }, T0);
     const id = await S.createCleanup(db, host, "live", { ...live, spotId: spot }, T0);
     await S.joinCleanup(db, asha, id, ["gloves"], T0);
-    await S.checkIn(db, asha, id, { ...HERE, accuracy: 10 }, plus(2));
-    await C.addPhoto(db, host, { cleanupId: id, kind: "before" }, jpeg("b"), plus(3));
-    await C.addPhoto(db, asha, { cleanupId: id, kind: "after" }, jpeg("c"), plus(40));
+    await S.checkIn(db, asha, id, await codeOf(id), plus(2));
+    await C.addPhoto(db, host, { cleanupId: id, kind: "before" }, await jpeg("b"), plus(3));
+    await C.addPhoto(db, asha, { cleanupId: id, kind: "after" }, await jpeg("c"), plus(40));
     await expect(S.finishCleanup(db, asha, id, finish, plus(45))).rejects.toThrow("host");
     expect(await S.finishCleanup(db, host, id, { ...finish, shoutouts: [{ userId: asha.id, reason: "Carried bags" }] }, plus(45))).toEqual({ verified: true });
     await expect(S.finishCleanup(db, host, id, finish, plus(46))).rejects.toThrow();
     const board = await C.leaderboard(db, "people", null);
     expect(board.map((b) => b.name)).toEqual(["Host", "Asha"]);
-    expect((await C.getSpot(db, spot))!.status).toBe("cleaned");
-    expect((await C.getProfile(db, asha.id))!.totals.cleanups).toBe(1);
+    expect((await C.getSpot(db, null, spot))!.status).toBe("cleaned");
+    expect((await C.getProfile(db, asha, asha.id))!.totals.cleanups).toBe(1);
   });
   it("counts solo work for you but not for rankings", async () => {
     const id = await S.createCleanup(db, host, "live", live, T0);
     expect(await S.finishCleanup(db, host, id, finish, plus(30))).toEqual({ verified: false });
-    expect((await C.getProfile(db, host.id))!.totals.points).toBeGreaterThan(0);
+    expect((await C.getProfile(db, host, host.id))!.totals.points).toBeGreaterThan(0);
     expect(await C.leaderboard(db, "people", null)).toEqual([]);
   });
   it("starts drives only near their time, and tells people when cancelled", async () => {
@@ -116,10 +119,10 @@ describe("on the ground", () => {
 describe("abuse", () => {
   it("rejects reused photos and disguised files", async () => {
     const id = await S.createCleanup(db, host, "live", live, T0);
-    await C.addPhoto(db, host, { cleanupId: id, kind: "before" }, jpeg("same"), plus(1));
-    await expect(C.addPhoto(db, host, { cleanupId: id, kind: "after" }, jpeg("same"), plus(2))).rejects.toThrow("used before");
+    await C.addPhoto(db, host, { cleanupId: id, kind: "before" }, await jpeg("same"), plus(1));
+    await expect(C.addPhoto(db, host, { cleanupId: id, kind: "after" }, await jpeg("same"), plus(2))).rejects.toThrow("used before");
     await expect(C.addPhoto(db, host, { cleanupId: id, kind: "after" }, Buffer.from("<svg onload=alert(1)>"), plus(2))).rejects.toThrow("JPEG");
-    await expect(C.addPhoto(db, asha, { cleanupId: id, kind: "after" }, jpeg("x"), plus(2))).rejects.toThrow("Check in");
+    await expect(C.addPhoto(db, asha, { cleanupId: id, kind: "after" }, await jpeg("x"), plus(2))).rejects.toThrow("Check in");
   });
   it("never sends volunteers to a hazard", async () => {
     const spotId = await C.reportSpot(db, ravi, { ...HERE, place: "Broken glass and needles", size: "small", hazard: true }, T0);
@@ -140,5 +143,147 @@ describe("abuse", () => {
     expect((await db.select().from(cleanups).where(eq(cleanups.id, id)))[0].hiddenAt).not.toBeNull();
     const [h] = await db.select().from(user).where(eq(user.id, host.id));
     await expect(S.createCleanup(db, h, "live", live, T0)).rejects.toThrow("suspended");
+  });
+});
+
+describe("round 1 security findings", () => {
+  it("never says who reported a spot", async () => {
+    const id = await C.reportSpot(db, ravi, { ...HERE, place: "Behind the kiosk", size: "small", hazard: false }, T0);
+    for (const v of [null, asha, ravi]) expect(JSON.stringify([await C.getSpot(db, v, id), await C.listSpots(db)])).not.toContain(ravi.id);
+    expect((await C.getSpot(db, ravi, id))!.isReporter).toBe(true);
+    expect((await C.getSpot(db, asha, id))!.isReporter).toBe(false);
+  });
+
+  const suspend = async (who: Actor) => {
+    const mod = await person(db, "Mod", { role: "moderator" });
+    await C.fileReport(db, asha, { targetType: "user", targetId: who.id, reason: "unsafe" });
+    const [r] = await C.moderationQueue(db, mod);
+    await C.resolveReport(db, mod, r.id, "suspend");
+    return (await db.select().from(user).where(eq(user.id, who.id)))[0];
+  };
+  it("stops everything a suspended host was running and tells people", async () => {
+    const now = new Date();
+    const id = await S.createCleanup(db, host, "live", live, now);
+    await S.joinCleanup(db, asha, id, [], now);
+    const other = await S.createCleanup(db, ravi, "live", live, now);
+    await S.joinCleanup(db, host, other, [], now);
+    const banned = await suspend(host);
+    expect((await S.getCleanup(db, asha, id, now))!.phase).toBe("cancelled");
+    await expect(S.joinCleanup(db, ravi, id, [], now)).rejects.toThrow();
+    expect((await S.getCleanup(db, banned, id, now))!.checkinCode).toBeNull();
+    expect((await S.getCleanup(db, banned, other, now))!.exact).toBeNull();
+    expect((await C.listNotifications(db, asha))[0].body).toContain("don't go");
+    // A request already in flight carries the old, unsuspended account.
+    await expect(S.createCleanup(db, host, "live", live, now)).rejects.toThrow("suspended");
+  });
+
+  it("removes a blocked person who had already joined", async () => {
+    const id = await S.createCleanup(db, host, "live", live, T0);
+    await S.joinCleanup(db, asha, id, [], T0);
+    const code = await codeOf(id);
+    await C.blockUser(db, host, asha.id);
+    await expect(S.postMessage(db, asha, id, "hello", T0)).rejects.toThrow("Only people");
+    await expect(S.checkIn(db, asha, id, code, T0)).rejects.toThrow();
+    expect(await S.getCleanup(db, asha, id, T0)).toBeNull();
+    expect((await S.getCleanup(db, host, id, T0))!.people.map((p) => p.name)).toEqual(["Host"]);
+  });
+  it("won't let a blocked person follow someone into another host's cleanup", async () => {
+    await C.blockUser(db, asha, ravi.id);
+    const id = await S.createCleanup(db, host, "live", live, T0);
+    await S.joinCleanup(db, asha, id, [], T0);
+    await expect(S.joinCleanup(db, ravi, id, [], T0)).rejects.toThrow("can't take you right now");
+    expect(await C.getProfile(db, ravi, asha.id)).toBeNull();
+    const second = await S.createCleanup(db, await person(db, "Host 2"), "live", live, T0);
+    await S.joinCleanup(db, ravi, second, [], T0);
+    await expect(S.joinCleanup(db, asha, second, [], T0)).rejects.toThrow("you've blocked");
+  });
+  it("won't accept a request that a later block should stop", async () => {
+    const id = await S.createCleanup(db, host, "live", { ...live, needsApproval: true }, T0);
+    await S.joinCleanup(db, ravi, id, [], T0);
+    await S.joinCleanup(db, asha, id, [], T0);
+    await S.answerRequest(db, host, id, asha.id, true, T0);
+    await C.blockUser(db, asha, ravi.id);
+    await expect(S.answerRequest(db, host, id, ravi.id, true, T0)).rejects.toThrow("can't be added");
+  });
+  it("warns you when someone you blocked is already in the same group", async () => {
+    const now = new Date();
+    const id = await S.createCleanup(db, host, "live", live, now);
+    await S.joinCleanup(db, asha, id, [], now); await S.joinCleanup(db, ravi, id, [], now);
+    await C.blockUser(db, asha, ravi.id);
+    expect((await C.listNotifications(db, asha))[0].body).toContain("Someone you blocked");
+    expect((await C.listNotifications(db, ravi)).some((n) => n.body.includes("blocked"))).toBe(false);
+  });
+
+  it("can't be ranked without someone reading the code in person", async () => {
+    const id = await S.createCleanup(db, host, "live", live, T0);
+    await S.joinCleanup(db, asha, id, [], T0);
+    await S.markHere(db, host, id, asha.id, T0);
+    for (const [k, seed] of [["before", "p"], ["after", "q"]] as const) await C.addPhoto(db, host, { cleanupId: id, kind: k }, await jpeg(seed), plus(1));
+    expect(await S.finishCleanup(db, host, id, finish, plus(40))).toEqual({ verified: false });
+    expect(await C.leaderboard(db, "people", null)).toEqual([]);
+  });
+  it("rejects fake pictures and drops hidden data from real ones", async () => {
+    const id = await S.createCleanup(db, host, "live", live, T0);
+    const add = (b: Buffer) => C.addPhoto(db, host, { cleanupId: id, kind: "before" }, b, plus(1));
+    await expect(add(Buffer.from([0xff, 0xd8, 0xff, 0xe0]))).rejects.toThrow("photo");
+    await expect(add(await jpeg("t", 4))).rejects.toThrow("photo");
+    const real = await jpeg("r");
+    expect(real.includes("secret-owner")).toBe(true);
+    const saved = await C.readPhoto(db, host, await add(real));
+    expect(saved!.photo.bytes.includes("secret-owner")).toBe(false);
+  });
+  it("rejects absurd bag counts", async () => {
+    const id = await S.createCleanup(db, host, "live", live, T0);
+    await expect(S.finishCleanup(db, host, id, { ...finish, bags: 1000 }, plus(30))).rejects.toThrow("Check the number");
+  });
+  it("lets nobody be in two places at once", async () => {
+    const a = await S.createCleanup(db, host, "live", live, T0);
+    const b = await S.createCleanup(db, ravi, "live", live, T0);
+    for (const id of [a, b]) await S.joinCleanup(db, asha, id, [], T0);
+    await S.checkIn(db, asha, a, await codeOf(a), T0);
+    await expect(S.checkIn(db, asha, b, await codeOf(b, ravi), T0)).rejects.toThrow("another cleanup");
+    await expect(S.createCleanup(db, asha, "live", live, T0)).rejects.toThrow("another cleanup");
+  });
+
+  it("shows logged-out visitors a first name only, and others no dates or places", async () => {
+    const full = await person(db, "Meera Kulkarni", { homeArea: "Aundh" });
+    const id = await S.createCleanup(db, full, "live", live, T0);
+    const out = JSON.stringify([await S.getCleanup(db, null, id, T0), await S.listOpen(db, null, T0)]);
+    expect(out).not.toContain("Kulkarni"); expect(out).not.toContain(full.id);
+    await S.finishCleanup(db, full, id, finish, plus(40));
+    const seen = JSON.stringify(await C.getProfile(db, asha, full.id));
+    for (const x of [id, "Quick lane", "Kothrud", "Aundh", "2026-12-20"]) expect(seen).not.toContain(x);
+    expect(JSON.stringify(await C.getProfile(db, full, full.id))).toContain("Quick lane");
+  });
+  it("limits moderators who are suspended or reported", async () => {
+    const bad = await person(db, "Bad Mod", { role: "moderator", suspendedAt: T0 });
+    const id = await S.createCleanup(db, host, "live", live, T0);
+    expect((await S.getCleanup(db, bad, id, T0))!.exact).toBeNull();
+    const mod = await person(db, "Mod A", { role: "moderator" });
+    await C.fileReport(db, asha, { targetType: "user", targetId: mod.id, reason: "harassment" });
+    expect(await C.moderationQueue(db, mod)).toEqual([]);
+    const other = await person(db, "Mod B", { role: "moderator" });
+    const [r] = await C.moderationQueue(db, other);
+    await expect(C.resolveReport(db, mod, r.id, "dismiss")).rejects.toThrow("Another moderator");
+  });
+  it("deletes an account without breaking other people's history", async () => {
+    const now = new Date();
+    const id = await S.createCleanup(db, host, "live", live, now);
+    await S.joinCleanup(db, asha, id, [], now);
+    await S.postMessage(db, asha, id, "my number is 98", now);
+    await C.deleteAccount(db, asha);
+    const all = JSON.stringify([await db.select().from(user), await S.getCleanup(db, host, id, now)]);
+    for (const x of ["Asha", asha.email, "my number"]) expect(all).not.toContain(x);
+    await C.deleteAccount(db, host);
+    expect((await S.getCleanup(db, ravi, id, now))!.phase).toBe("cancelled");
+  });
+  it("limits join-and-leave, new cleanups and new crews", async () => {
+    const id = await S.createCleanup(db, host, "live", live, T0);
+    for (let i = 0; i < 3; i++) { await S.joinCleanup(db, asha, id, [], T0); await S.leaveCleanup(db, asha, id); }
+    await expect(S.joinCleanup(db, asha, id, [], T0)).rejects.toThrow("too many times");
+    for (let i = 0; i < 6; i++) await S.cancelCleanup(db, ravi, await S.createCleanup(db, ravi, "live", live, T0), "Changed my mind", T0);
+    await expect(S.createCleanup(db, ravi, "live", live, T0)).rejects.toThrow("tomorrow");
+    for (const name of ["One crew", "Two crew"]) await C.createCrew(db, ravi, { name, kind: "friends" });
+    await expect(C.createCrew(db, ravi, { name: "Three crew", kind: "friends" })).rejects.toThrow("two crews");
   });
 });

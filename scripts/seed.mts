@@ -1,12 +1,18 @@
 /** Fills an empty database with made-up people and cleanups, using the same rules as the app. */
 import { hashPassword } from "better-auth/crypto";
 import { count } from "drizzle-orm";
+import sharp from "sharp";
 import * as t from "../src/db/schema";
 import * as S from "../src/server/cleanups";
 import * as C from "../src/server/community";
 import type { Actor } from "../src/server/core";
 import { connect } from "./connect.ts";
 
+const url = process.env.DATABASE_URL;
+if (url && !["localhost", "127.0.0.1"].includes(new URL(url).hostname) && process.env.ALLOW_DEMO_SEED !== "1") {
+  console.error("Refusing: demo accounts have a public password, including a moderator. Set ALLOW_DEMO_SEED=1 only for a throwaway demo database.");
+  process.exit(1);
+}
 const { db, close } = await connect();
 if ((await db.select({ n: count() }).from(t.user))[0].n > 0) {
   console.error("This database already has people in it, so nothing was added.");
@@ -29,10 +35,9 @@ const society = await C.createCrew(db, rohan, { name: "Hilltop Society (demo)", 
 for (const p of [kabir, tara, isha]) await C.setCrew(db, p, college);
 await C.setCrew(db, meera, society);
 
-// Tiny valid JPEG with a unique comment, so each counts as a different photo.
-const base = Buffer.from("/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=", "base64");
+// A different plain picture each time, since the app refuses reused photos.
 let n = 0;
-const photo = () => { const c = Buffer.from(`demo ${++n}`); return Buffer.concat([base.subarray(0, 2), Buffer.from([0xff, 0xfe, 0, c.length + 2]), c, base.subarray(2)]); };
+const photo = () => { n++; return sharp({ create: { width: 800, height: 600, channels: 3, background: { r: 90 + n * 7, g: 130, b: 100 + n * 3 } } }).jpeg().toBuffer(); };
 
 const at = { kothrud: { lat: 18.5081, lng: 73.8089 }, baner: { lat: 18.5602, lng: 73.7889 }, viman: { lat: 18.5671, lng: 73.9152 }, shivaji: { lat: 18.5302, lng: 73.8461 }, aundh: { lat: 18.5571, lng: 73.8093 }, hadapsar: { lat: 18.4998, lng: 73.9362 }, sinhagad: { lat: 18.4771, lng: 73.8212 } };
 const min = 60_000, day = 24 * 60 * min, now = Date.now();
@@ -40,9 +45,10 @@ const form = (p: { lat: number; lng: number }, title: string, meetingPoint: stri
 
 async function past(daysAgo: number, host: Actor, others: Actor[], p: { lat: number; lng: number }, title: string, bags: number, recap: string) {
   const t0 = now - daysAgo * day, id = await S.createCleanup(db, host, "live", form(p, title, "Near the main gate"), new Date(t0));
-  await C.addPhoto(db, host, { cleanupId: id, kind: "before" }, photo(), new Date(t0 + 2 * min));
-  for (const o of others) { await S.joinCleanup(db, o, id, [], new Date(t0 + 3 * min)); await S.checkIn(db, o, id, { ...p, accuracy: 10 }, new Date(t0 + 5 * min)); }
-  await C.addPhoto(db, host, { cleanupId: id, kind: "after" }, photo(), new Date(t0 + 55 * min));
+  await C.addPhoto(db, host, { cleanupId: id, kind: "before" }, await photo(), new Date(t0 + 2 * min));
+  const code = (await S.getCleanup(db, host, id, new Date(t0 + min)))!.checkinCode!;
+  for (const o of others) { await S.joinCleanup(db, o, id, [], new Date(t0 + 3 * min)); await S.checkIn(db, o, id, code, new Date(t0 + 5 * min)); }
+  await C.addPhoto(db, host, { cleanupId: id, kind: "after" }, await photo(), new Date(t0 + 55 * min));
   await S.finishCleanup(db, host, id, { bags, disposal: "collector", recap, shoutouts: others.length ? [{ userId: others[0].id, reason: "Carried the heaviest bags" }] : [] }, new Date(t0 + 58 * min));
 }
 await past(40, asha, [kabir, tara], at.kothrud, "Lane behind the market", 7, "Mostly wrappers and cups. Needs a bin.");

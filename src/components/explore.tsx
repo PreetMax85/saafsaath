@@ -87,7 +87,7 @@ function Card({ c, on, away }: { c: CleanupCard; on: boolean; away: number | nul
         {live ? <><span className="pulse size-2.5 rounded-full bg-live" aria-hidden /><span className="text-live">Cleaning now, until {fmtTime(c.endsAt)}</span></> : fmtWhen(c.startsAt)}
       </span>
       <span className="mt-1 block text-xl font-bold leading-tight [font-stretch:85%]">{c.title}</span>
-      <span className="hint mt-1 block">{c.area}{away !== null && `, about ${(away / 1000).toFixed(1)} km away`}. Host: {c.hostName.split(" ")[0]}{c.hostDone > 0 && ` (${plural(c.hostDone, "verified cleanup")})`}</span>
+      <span className="hint mt-1 block">{c.area}{away !== null && `, about ${(away / 1000).toFixed(1)} km away`}. Host: {c.hostName}{c.hostDone > 0 && ` (${plural(c.hostDone, "verified cleanup")})`}</span>
       <span className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
         <strong>{c.going} going</strong>
         <span className="hint">{left > 0 ? `${plural(left, "place")} left` : "Full"}</span>

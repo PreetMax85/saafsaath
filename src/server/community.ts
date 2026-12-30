@@ -1,18 +1,20 @@
 import { createHash } from "node:crypto";
-import { and, count, countDistinct, desc, eq, gte, inArray, isNull, sql, sum } from "drizzle-orm";
+import sharp from "sharp";
+import { and, count, countDistinct, desc, eq, gt, gte, inArray, isNull, sql, sum } from "drizzle-orm";
 import { z } from "zod";
 import type { DB } from "@/db";
 import {
-  blocks, cleanups, crewMembers, crews, messages, notifications, participants, photos, pointEvents, reports, spots, user,
+  account, blocks, cleanups, crewMembers, crews, messages, notifications, participants, photos, pointEvents, reports, session, spots, user,
 } from "@/db/schema";
 import { AREA_NAMES, areaFor, distanceM } from "@/domain/geo";
 import { HOUR, phaseOf } from "@/domain/lifecycle";
 import { CREW_KINDS, keysOf, REPORT_REASONS } from "@/domain/options";
-import { assertCanAct, newId, notify, parse, shortId, UserError, type Actor } from "./core";
+import { assertCanAct, isBlockedBetween, isModerator, newId, notify, parse, shortId, UserError, withdrawEverywhere, type Actor } from "./core";
 
 /* ---------- photos ---------- */
 
-const MAX_PHOTO = 1_200_000;
+const MAX_UPLOAD = 1_800_000;
+const MIN_SIDE = 300;
 
 function sniff(b: Buffer) {
   if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
@@ -20,14 +22,22 @@ function sniff(b: Buffer) {
   return null;
 }
 
+/** Decodes and redraws the picture, which proves it is one and drops hidden data such as GPS. */
+async function redraw(bytes: Buffer) {
+  try {
+    const { data, info } = await sharp(bytes, { limitInputPixels: 30_000_000 }).rotate()
+      .resize(1400, 1400, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: 78 }).toBuffer({ resolveWithObject: true });
+    return Math.min(info.width, info.height) >= MIN_SIDE ? data : null;
+  } catch { return null; }
+}
+
 type PhotoTarget = { cleanupId: string; kind: "before" | "after" } | { spotId: string; kind: "spot" };
 
 export async function addPhoto(db: DB, me: Actor, target: PhotoTarget, bytes: Buffer, now = new Date()) {
   assertCanAct(me);
   // The type comes from the bytes, not from what the browser claims.
-  const mime = sniff(bytes);
-  if (!mime) throw new UserError("Use a JPEG or WebP photo.");
-  if (bytes.length > MAX_PHOTO) throw new UserError("That photo is too large.");
+  if (!sniff(bytes)) throw new UserError("Use a JPEG or WebP photo.");
+  if (bytes.length > MAX_UPLOAD) throw new UserError("That photo is too large.");
   if ("cleanupId" in target) {
     const [c] = await db.select().from(cleanups).where(and(eq(cleanups.id, target.cleanupId), isNull(cleanups.hiddenAt)));
     const [p] = await db.select().from(participants).where(and(eq(participants.cleanupId, target.cleanupId), eq(participants.userId, me.id)));
@@ -41,9 +51,11 @@ export async function addPhoto(db: DB, me: Actor, target: PhotoTarget, bytes: Bu
     const [{ n }] = await db.select({ n: count() }).from(photos).where(eq(photos.spotId, target.spotId));
     if (n >= 3) throw new UserError("This spot already has three photos.");
   }
-  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const clean = await redraw(bytes);
+  if (!clean) throw new UserError("We couldn't read that as a photo. Take a new one.");
+  const sha256 = createHash("sha256").update(clean).digest("hex");
   const id = newId();
-  const done = await db.insert(photos).values({ id, userId: me.id, mime, bytes, sha256, createdAt: now, ...target }).onConflictDoNothing().returning({ id: photos.id });
+  const done = await db.insert(photos).values({ id, userId: me.id, mime: "image/jpeg", bytes: clean, sha256, createdAt: now, ...target }).onConflictDoNothing().returning({ id: photos.id });
   if (!done.length) throw new UserError("This photo has been used before. Take a new one.");
   return id;
 }
@@ -52,7 +64,7 @@ export async function addPhoto(db: DB, me: Actor, target: PhotoTarget, bytes: Bu
 export async function readPhoto(db: DB, viewer: Actor | null, id: string) {
   const [p] = await db.select().from(photos).where(eq(photos.id, id));
   if (!p) return null;
-  if (viewer?.role === "moderator") return { photo: p, isPublic: false };
+  if (isModerator(viewer)) return { photo: p, isPublic: false };
   if (p.spotId) {
     const [s] = await db.select().from(spots).where(eq(spots.id, p.spotId));
     return s && s.status !== "hidden" ? { photo: p, isPublic: true } : null;
@@ -60,7 +72,7 @@ export async function readPhoto(db: DB, viewer: Actor | null, id: string) {
   const [c] = await db.select().from(cleanups).where(and(eq(cleanups.id, p.cleanupId!), isNull(cleanups.hiddenAt)));
   if (!c) return null;
   if (c.status === "done") return { photo: p, isPublic: true };
-  if (!viewer) return null;
+  if (!viewer || viewer.suspendedAt) return null;
   const [m] = await db.select().from(participants).where(and(eq(participants.cleanupId, c.id), eq(participants.userId, viewer.id)));
   return m && ["joined", "here", "left"].includes(m.status) ? { photo: p, isPublic: false } : null;
 }
@@ -92,11 +104,13 @@ export async function listSpots(db: DB) {
     .from(spots).where(eq(spots.status, "open")).orderBy(desc(spots.createdAt)).limit(200);
 }
 
-export async function getSpot(db: DB, id: string) {
+/** Who reported a spot is never returned: it would place a named person somewhere at a known time. */
+export async function getSpot(db: DB, viewer: Actor | null, id: string) {
   const [s] = await db.select().from(spots).where(eq(spots.id, id));
   if (!s || s.status === "hidden") return null;
   const pics = await db.select({ id: photos.id }).from(photos).where(eq(photos.spotId, id));
-  return { ...s, photos: pics };
+  const { reporterId, ...rest } = s;
+  return { ...rest, isReporter: viewer?.id === reporterId, photos: pics };
 }
 
 /* ---------- crews, profile, rankings ---------- */
@@ -107,6 +121,8 @@ export async function createCrew(db: DB, me: Actor, raw: unknown) {
   return db.transaction(async (tx) => {
     const same = await tx.select({ id: crews.id }).from(crews).where(sql`lower(${crews.name}) = lower(${input.name})`);
     if (same.length) throw new UserError("That crew already exists. Join it instead.");
+    const [{ n }] = await tx.select({ n: count() }).from(crews).where(eq(crews.createdBy, me.id));
+    if (n >= 2) throw new UserError("You've already started two crews.");
     const id = shortId();
     await tx.insert(crews).values({ id, createdBy: me.id, ...input });
     await tx.insert(crewMembers).values({ userId: me.id, crewId: id }).onConflictDoUpdate({ target: crewMembers.userId, set: { crewId: id, joinedAt: new Date() } });
@@ -135,17 +151,25 @@ export async function acceptSafety(db: DB, me: Actor, adult: boolean, rules: boo
   await db.update(user).set({ safetyAcceptedAt: new Date() }).where(eq(user.id, me.id));
 }
 
-export async function getProfile(db: DB, userId: string) {
+/**
+ * Other people see totals and months only. Places, exact dates and links to
+ * cleanups would add up to a map of someone's routine.
+ */
+export async function getProfile(db: DB, viewer: Actor, userId: string) {
+  const self = viewer.id === userId;
+  const full = self || isModerator(viewer);
+  if (!full && await isBlockedBetween(db, viewer.id, userId)) return null;
   const [u] = await db.select({ id: user.id, name: user.name, homeArea: user.homeArea, createdAt: user.createdAt, crewId: crews.id, crew: crews.name, suspendedAt: user.suspendedAt })
     .from(user).leftJoin(crewMembers, eq(crewMembers.userId, user.id)).leftJoin(crews, eq(crews.id, crewMembers.crewId)).where(eq(user.id, userId));
-  if (!u) return null;
+  if (!u || (u.suspendedAt && !full)) return null;
   const history = await db.select({
     id: cleanups.id, title: cleanups.title, area: cleanups.area, at: cleanups.completedAt, bags: cleanups.bags, verified: cleanups.verified,
     points: pointEvents.points, minutes: pointEvents.minutes, ranked: pointEvents.ranked, hosted: sql<boolean>`${cleanups.hostId} = ${userId}`,
   }).from(pointEvents).innerJoin(cleanups, eq(cleanups.id, pointEvents.cleanupId))
     .where(and(eq(pointEvents.userId, userId), isNull(cleanups.hiddenAt))).orderBy(desc(cleanups.completedAt));
   return {
-    ...u, history,
+    ...u, homeArea: full ? u.homeArea : null, self,
+    history: history.map((h) => full ? h : { ...h, id: null, title: null, area: null, at: h.at && monthStart(h.at) }),
     totals: {
       points: history.reduce((n, h) => n + h.points, 0), cleanups: history.length,
       minutes: history.reduce((n, h) => n + h.minutes, 0), hosted: history.filter((h) => h.hosted).length,
@@ -216,7 +240,7 @@ export const markRead = (db: DB, me: Actor) =>
 /* ---------- trust and safety ---------- */
 
 const reportInput = z.object({
-  targetType: z.enum(["cleanup", "user", "message", "spot"]), targetId: z.string().min(1).max(80),
+  targetType: z.enum(["cleanup", "user", "message", "spot", "crew"]), targetId: z.string().min(1).max(80),
   reason: z.enum(keysOf(REPORT_REASONS)), details: z.string().trim().max(1000).default(""),
 });
 
@@ -224,7 +248,7 @@ export async function fileReport(db: DB, me: Actor, raw: unknown) {
   const input = parse(reportInput, raw);
   const [{ n }] = await db.select({ n: count() }).from(reports).where(and(eq(reports.reporterId, me.id), eq(reports.status, "open")));
   if (n >= 20) throw new UserError("You have many open reports. We'll get to them.");
-  const table = { cleanup: cleanups, user, message: messages, spot: spots }[input.targetType];
+  const table = { cleanup: cleanups, user, message: messages, spot: spots, crew: crews }[input.targetType];
   const [t] = await db.select({ id: table.id }).from(table).where(eq(table.id, input.targetId));
   if (!t) throw new UserError("We couldn't find what you're reporting.");
   await db.insert(reports).values({ id: newId(), reporterId: me.id, ...input });
@@ -232,7 +256,21 @@ export async function fileReport(db: DB, me: Actor, raw: unknown) {
 
 export async function blockUser(db: DB, me: Actor, blockedId: string) {
   if (blockedId === me.id) throw new UserError("You can't block yourself.");
-  await db.insert(blocks).values({ blockerId: me.id, blockedId }).onConflictDoNothing();
+  await db.transaction(async (tx) => {
+    const [them] = await tx.select({ id: user.id }).from(user).where(eq(user.id, blockedId));
+    if (!them) throw new UserError("That account no longer exists.");
+    await tx.insert(blocks).values({ blockerId: me.id, blockedId }).onConflictDoNothing();
+    const waiting = inArray(participants.status, ["pending", "joined", "here"]);
+    const unfinished = (hostId: string) => inArray(participants.cleanupId, tx.select({ id: cleanups.id }).from(cleanups)
+      .where(and(eq(cleanups.hostId, hostId), inArray(cleanups.status, ["open", "active"]))));
+    await tx.update(participants).set({ status: "removed" }).where(and(eq(participants.userId, blockedId), waiting, unfinished(me.id)));
+    await tx.update(participants).set({ status: "withdrawn" }).where(and(eq(participants.userId, me.id), waiting, unfinished(blockedId)));
+    // Someone else's cleanup isn't ours to change, so warn the person who blocked instead.
+    const both = await tx.select({ id: cleanups.id, title: cleanups.title }).from(cleanups).where(and(
+      inArray(cleanups.status, ["open", "active"]), gt(cleanups.endsAt, new Date()), isNull(cleanups.hiddenAt),
+      ...[me.id, blockedId].map((id) => inArray(cleanups.id, tx.select({ id: participants.cleanupId }).from(participants).where(and(eq(participants.userId, id), waiting))))));
+    for (const c of both) await notify(tx, [me.id], `Someone you blocked is also going to “${c.title}”. You can leave, or ask the host for help.`, `/c/${c.id}`);
+  });
 }
 export const unblockUser = (db: DB, me: Actor, blockedId: string) =>
   db.delete(blocks).where(and(eq(blocks.blockerId, me.id), eq(blocks.blockedId, blockedId)));
@@ -240,14 +278,14 @@ export const listBlocked = (db: DB, me: Actor) =>
   db.select({ id: user.id, name: user.name }).from(blocks).innerJoin(user, eq(user.id, blocks.blockedId)).where(eq(blocks.blockerId, me.id));
 
 function assertModerator(me: Actor) {
-  if (me.role !== "moderator" || me.suspendedAt) throw new UserError("Moderators only.");
+  if (!isModerator(me)) throw new UserError("Moderators only.");
 }
 
 export async function moderationQueue(db: DB, me: Actor) {
   assertModerator(me);
   const rows = await db.select({ r: reports, reporter: user.name }).from(reports).innerJoin(user, eq(user.id, reports.reporterId))
     .orderBy(sql`${reports.status} = 'open' desc`, desc(reports.createdAt)).limit(100);
-  return Promise.all(rows.map(async ({ r, reporter }) => {
+  const items = await Promise.all(rows.map(async ({ r, reporter }) => {
     let label = "Deleted item", ownerId: string | null = null, href: string | null = null;
     if (r.targetType === "cleanup") {
       const [t] = await db.select().from(cleanups).where(eq(cleanups.id, r.targetId));
@@ -258,6 +296,9 @@ export async function moderationQueue(db: DB, me: Actor) {
     } else if (r.targetType === "message") {
       const [t] = await db.select().from(messages).where(eq(messages.id, r.targetId));
       if (t) { label = `“${t.body}”`; ownerId = t.userId; href = `/c/${t.cleanupId}`; }
+    } else if (r.targetType === "crew") {
+      const [t] = await db.select().from(crews).where(eq(crews.id, r.targetId));
+      if (t) { label = t.name; ownerId = t.createdBy; href = "/ranks?by=crews&time=all"; }
     } else {
       const [t] = await db.select().from(spots).where(eq(spots.id, r.targetId));
       if (t) { label = t.place; ownerId = t.reporterId; href = `/spots/${t.id}`; }
@@ -265,6 +306,8 @@ export async function moderationQueue(db: DB, me: Actor) {
     const [owner] = ownerId ? await db.select({ id: user.id, name: user.name, suspendedAt: user.suspendedAt }).from(user).where(eq(user.id, ownerId)) : [];
     return { ...r, reporter, label, href, owner: owner ?? null };
   }));
+  // Reporters are promised privacy, so moderators never see reports about themselves.
+  return items.filter((i) => i.owner?.id !== me.id);
 }
 
 export async function resolveReport(db: DB, me: Actor, id: string, action: "dismiss" | "hide" | "suspend") {
@@ -278,6 +321,8 @@ export async function resolveReport(db: DB, me: Actor, id: string, action: "dism
     if (r.targetType === "message") ownerId = (await tx.select().from(messages).where(eq(messages.id, r.targetId)))[0]?.userId;
     if (r.targetType === "spot") ownerId = (await tx.select().from(spots).where(eq(spots.id, r.targetId)))[0]?.reporterId;
     if (r.targetType === "user") ownerId = r.targetId;
+    if (r.targetType === "crew") ownerId = (await tx.select().from(crews).where(eq(crews.id, r.targetId)))[0]?.createdBy;
+    if (ownerId === me.id) throw new UserError("Another moderator has to handle this one.");
     if (action !== "dismiss") {
       if (r.targetType === "user" && action === "hide") throw new UserError("A person can't be hidden. Suspend them instead.");
       if (r.targetType === "cleanup") {
@@ -285,16 +330,38 @@ export async function resolveReport(db: DB, me: Actor, id: string, action: "dism
         const people = await tx.select({ id: participants.userId }).from(participants).where(and(eq(participants.cleanupId, r.targetId), inArray(participants.status, ["pending", "joined", "here"])));
         await notify(tx, people.map((p) => p.id), "A cleanup you were part of was removed by our team. Please don't go to the meeting point.", "/");
       }
+      if (r.targetType === "crew") await tx.delete(crews).where(eq(crews.id, r.targetId));
       if (r.targetType === "message") await tx.update(messages).set({ hiddenAt: now }).where(eq(messages.id, r.targetId));
       if (r.targetType === "spot") await tx.update(spots).set({ status: "hidden" }).where(eq(spots.id, r.targetId));
     }
     if (action === "suspend") {
-      if (!ownerId || ownerId === me.id) throw new UserError("That account can't be suspended from here.");
+      if (!ownerId) throw new UserError("That account can't be suspended from here.");
       await tx.update(user).set({ suspendedAt: now }).where(eq(user.id, ownerId));
+      await withdrawEverywhere(tx, ownerId, "It was stopped by the SaafSaath team. Please don't go to the meeting point.");
     }
     await tx.update(reports).set({ status: action === "dismiss" ? "dismissed" : "actioned", resolution: action, resolvedBy: me.id, resolvedAt: now }).where(eq(reports.id, id));
   });
 }
+/**
+ * Removes everything that identifies the person. Finished cleanups keep their
+ * totals, because they also belong to the other people who were there.
+ */
+export async function deleteAccount(db: DB, me: Actor) {
+  await db.transaction(async (tx) => {
+    await withdrawEverywhere(tx, me.id, "The host is no longer available.");
+    await tx.delete(session).where(eq(session.userId, me.id));
+    await tx.delete(account).where(eq(account.userId, me.id));
+    await tx.delete(crewMembers).where(eq(crewMembers.userId, me.id));
+    await tx.delete(notifications).where(eq(notifications.userId, me.id));
+    await tx.delete(messages).where(eq(messages.userId, me.id));
+    await tx.delete(blocks).where(eq(blocks.blockerId, me.id));
+    await tx.update(user).set({
+      name: "Deleted member", email: `deleted-${me.id}@deleted.invalid`, emailVerified: false, image: null, homeArea: null,
+      role: "member", safetyAcceptedAt: null, suspendedAt: new Date(),
+    }).where(eq(user.id, me.id));
+  });
+}
+
 export async function liftSuspension(db: DB, me: Actor, userId: string) {
   assertModerator(me);
   await db.update(user).set({ suspendedAt: null }).where(eq(user.id, userId));

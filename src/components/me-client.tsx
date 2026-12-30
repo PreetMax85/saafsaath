@@ -1,7 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { createCrew, markRead, setCrew, updateProfile } from "@/app/actions";
+import { createCrew, deleteAccount, markRead, setCrew, updateProfile } from "@/app/actions";
 import { AREA_NAMES } from "@/domain/geo";
 import { CREW_KINDS } from "@/domain/options";
 import { authClient } from "@/lib/auth-client";
@@ -13,7 +13,7 @@ export function ProfileForm({ name, area }: { name: string; area: string | null 
   return (
     <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); const d = new FormData(e.currentTarget); setSaved(false); run(() => updateProfile({ name: d.get("name"), homeArea: d.get("area") || null }), () => setSaved(true)); }}>
       <label className="block"><span className="label">Name</span><input className="field" name="name" defaultValue={name} required minLength={2} maxLength={60} /></label>
-      <label className="block"><span className="label">Your area (public)</span><select className="field" name="area" defaultValue={area ?? ""}><option value="">Not set</option>{AREA_NAMES.map((a) => <option key={a}>{a}</option>)}</select></label>
+      <label className="block"><span className="label">Your area (only you see this)</span><select className="field" name="area" defaultValue={area ?? ""}><option value="">Not set</option>{AREA_NAMES.map((a) => <option key={a}>{a}</option>)}</select></label>
       <button className="btn" disabled={pending}>Save</button>{saved && !pending && <span role="status" className="ml-3">Saved</span>}<ErrorText>{error}</ErrorText>
     </form>
   );
@@ -45,4 +45,19 @@ export function MarkRead() {
 export function LogOut() {
   const router = useRouter();
   return <button type="button" className="btn btn-sm" onClick={async () => { await authClient.signOut(); router.push("/"); router.refresh(); }}>Log out</button>;
+}
+
+export function DeleteAccount() {
+  const router = useRouter();
+  const { pending, error, run } = useAct();
+  return (
+    <details>
+      <summary className="link">Delete my account</summary>
+      <div className="card mt-3 space-y-3 p-5">
+        <p>This removes your name, email, messages and crew, and cancels anything you&apos;re hosting. Photos and bag counts from finished cleanups stay, without your name. It can&apos;t be undone.</p>
+        <button type="button" className="btn btn-bad" disabled={pending} onClick={() => confirm("Delete your account for good?") && run(deleteAccount, () => { router.push("/"); router.refresh(); })}>Delete my account</button>
+        <ErrorText>{error}</ErrorText>
+      </div>
+    </details>
+  );
 }

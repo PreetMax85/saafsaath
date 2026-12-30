@@ -9,12 +9,12 @@ import { getViewer } from "@/server/auth";
 import { getSpot } from "@/server/community";
 
 export async function generateMetadata({ params }: PageProps<"/spots/[id]">): Promise<Metadata> {
-  const s = await getSpot(await getDb(), (await params).id);
+  const s = await getSpot(await getDb(), null, (await params).id);
   return { title: s?.place ?? "Spot" };
 }
 export default async function SpotPage({ params }: PageProps<"/spots/[id]">) {
   const [db, me] = [await getDb(), await getViewer()];
-  const s = await getSpot(db, (await params).id);
+  const s = await getSpot(db, me, (await params).id);
   if (!s) notFound();
   return (
     <div className="mx-auto max-w-xl space-y-5 px-4 py-6">
@@ -22,12 +22,12 @@ export default async function SpotPage({ params }: PageProps<"/spots/[id]">) {
       {s.note && <p>{s.note}</p>}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       {s.photos.map((p) => <img key={p.id} src={`/api/photos/${p.id}`} alt="The spot" className="w-full rounded-xl" />)}
-      <MapView className="h-60 rounded-[14px] border border-line" center={s} zoom={15.5} pins={[{ id: s.id, lat: s.lat, lng: s.lng, type: s.hazard ? "hazard" : "spot", label: s.place }]} />
+      <MapView className="h-60 rounded-[14px] border border-line" center={{ lat: s.lat, lng: s.lng }} zoom={15.5} pins={[{ id: s.id, lat: s.lat, lng: s.lng, type: s.hazard ? "hazard" : "spot", label: s.place }]} />
       {s.status === "open" && (s.hazard
         ? <p className="rounded-xl bg-live-soft p-4">This needs trained workers with the right equipment. Keep your distance and tell the municipal corporation.</p>
         : <div className="grid gap-3 sm:grid-cols-2"><Link className="btn btn-go" href={`/new?spot=${s.id}`}>Clean it now</Link><Link className="btn" href={`/new?spot=${s.id}&kind=drive`}>Plan a drive here</Link></div>)}
-      {me?.id === s.reporterId && s.photos.length < 3 && s.status === "open" && <PhotoButton id={s.id} kind="spot" label="Add a photo of the spot" done={s.photos.length > 0} />}
-      <div className="flex gap-2"><ShareButton className="btn btn-sm" path={`/spots/${s.id}`} text={`This spot in ${s.area} needs cleaning: ${s.place}.`} />{me && me.id !== s.reporterId && <ReportButton type="spot" id={s.id} />}</div>
+      {s.isReporter && s.photos.length < 3 && s.status === "open" && <PhotoButton id={s.id} kind="spot" label="Add a photo of the spot" done={s.photos.length > 0} />}
+      <div className="flex gap-2"><ShareButton className="btn btn-sm" path={`/spots/${s.id}`} text={`This spot in ${s.area} needs cleaning: ${s.place}.`} />{me && !s.isReporter && <ReportButton type="spot" id={s.id} />}</div>
     </div>
   );
 }

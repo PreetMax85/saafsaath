@@ -15,12 +15,12 @@ export default async function New({ searchParams }: PageProps<"/new">) {
   const here = spotId ? `/new?spot=${spotId}` : "/new";
   const me = await requireViewer(here);
   if (!me.safetyAcceptedAt) redirect(`/safety?next=${encodeURIComponent(here)}`);
-  const spot = spotId ? await getSpot(await getDb(), spotId) : null;
+  const spot = spotId ? await getSpot(await getDb(), me, spotId) : null;
   return (
     <div className="mx-auto max-w-xl px-4 py-6">
       <h1 className="mb-1">Start a cleanup</h1>
       <p className="hint mb-6">Just found a mess? <Link className="link" href="/spots/new">Report the spot</Link> instead.</p>
-      <NewForm today={todayInIndia()} spot={spot && !spot.hazard && spot.status === "open" ? spot : null} initialKind={q.kind === "drive" ? "drive" : "live"} />
+      <NewForm today={todayInIndia()} spot={spot && !spot.hazard && spot.status === "open" ? { id: spot.id, lat: spot.lat, lng: spot.lng, place: spot.place } : null} initialKind={q.kind === "drive" ? "drive" : "live"} />
     </div>
   );
 }

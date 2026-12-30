@@ -31,7 +31,8 @@ export const leaveCleanup = async (id: string) => act((db, me) => S.leaveCleanup
 export const answerRequest = async (id: string, userId: string, accept: boolean) => act((db, me) => S.answerRequest(db, me, String(id), String(userId), accept === true));
 export const removePerson = async (id: string, userId: string) => act((db, me) => S.removePerson(db, me, String(id), String(userId)));
 export const startCleanup = async (id: string) => act((db, me) => S.startCleanup(db, me, String(id)));
-export const checkIn = async (id: string, input: unknown) => act((db, me) => S.checkIn(db, me, String(id), input));
+export const checkIn = async (id: string, code: unknown) => act((db, me) => S.checkIn(db, me, String(id), code));
+export const markHere = async (id: string, userId: string) => act((db, me) => S.markHere(db, me, String(id), String(userId)));
 export const checkOut = async (id: string) => act((db, me) => S.checkOut(db, me, String(id)));
 export const finishCleanup = async (id: string, input: unknown) => act((db, me) => S.finishCleanup(db, me, String(id), input));
 export const cancelCleanup = async (id: string, reason: string) => act((db, me) => S.cancelCleanup(db, me, String(id), reason));
@@ -49,6 +50,7 @@ export const createCrew = async (input: unknown) => act((db, me) => C.createCrew
 export const setCrew = async (id: string | null) => act((db, me) => C.setCrew(db, me, id ? String(id) : null));
 export const updateProfile = async (input: unknown) => act((db, me) => C.updateProfile(db, me, input));
 export const acceptSafety = async (adult: boolean, rules: boolean) => act((db, me) => C.acceptSafety(db, me, adult === true, rules === true));
+export const deleteAccount = async () => act((db, me) => C.deleteAccount(db, me));
 export const markRead = async () => act(async (db, me) => { await C.markRead(db, me); });
 export const fileReport = async (input: unknown) => act((db, me) => C.fileReport(db, me, input));
 export const blockUser = async (id: string) => act((db, me) => C.blockUser(db, me, String(id)));

@@ -118,7 +118,7 @@ export function AutoRefresh({ seconds }: { seconds: number }) {
   return null;
 }
 
-export function ReportButton({ type, id, ownerId, ownerName, compact }: { type: "cleanup" | "user" | "message" | "spot"; id: string; ownerId?: string; ownerName?: string; compact?: boolean }) {
+export function ReportButton({ type, id, ownerId, ownerName, compact }: { type: "cleanup" | "user" | "message" | "spot" | "crew"; id: string; ownerId?: string; ownerName?: string; compact?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const router = useRouter();
   const { pending, error, run } = useAct();

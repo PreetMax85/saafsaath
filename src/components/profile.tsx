@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { BadgeCheck } from "lucide-react";
 import { levelFor } from "@/domain/points";
-import { fmtDate, plural } from "@/lib/format";
+import { fmtDate, fmtMonth, plural } from "@/lib/format";
 import type { getProfile } from "@/server/community";
 
 export function ProfileView({ p }: { p: NonNullable<Awaited<ReturnType<typeof getProfile>>> }) {
@@ -16,8 +16,13 @@ export function ProfileView({ p }: { p: NonNullable<Awaited<ReturnType<typeof ge
         </div></section>
       <dl className="grid grid-cols-3 gap-3 text-center">{([["Cleanups", p.totals.cleanups], ["Hosted", p.totals.hosted], ["Time", `${(p.totals.minutes / 60).toFixed(1)} hr`]] as const).map(([k, v]) => <div key={k} className="card flex flex-col-reverse p-4"><dt className="hint">{k}</dt><dd className="num text-2xl">{v}</dd></div>)}</dl>
       <section><h2 className="mb-3">Cleanups</h2>
-        {p.history.length === 0 ? <p className="hint">Nothing yet.</p> : <ul className="card divide-y divide-line">{p.history.map((h) => <li key={h.id}><Link href={`/c/${h.id}`} className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-paper"><span><span className="font-semibold">{h.title}</span>{h.verified && <BadgeCheck size={16} className="ml-1 inline text-leaf" aria-label="Verified" />}<span className="hint block">{h.at && fmtDate(h.at)}, {h.area}. Group collected {plural(h.bags ?? 0, "bag")}</span></span><span className="num text-lg">+{h.points}</span></Link></li>)}</ul>}
+        {p.history.length === 0 ? <p className="hint">Nothing yet.</p> : <ul className="card divide-y divide-line">{p.history.map((h, i) => <li key={i}><Row href={h.id && `/c/${h.id}`}><span><span className="font-semibold">{h.title ?? (h.at && fmtMonth(h.at))}</span>{h.verified && <BadgeCheck size={16} className="ml-1 inline text-leaf" aria-label="Verified" />}<span className="hint block">{h.title && h.at && `${fmtDate(h.at)}, ${h.area}. `}Group collected {plural(h.bags ?? 0, "bag")}</span></span><span className="num text-lg">+{h.points}</span></Row></li>)}</ul>}
       </section>
     </>
   );
+}
+
+function Row({ href, children }: { href: string | null; children: React.ReactNode }) {
+  const cls = "flex items-center justify-between gap-3 px-4 py-3";
+  return href ? <Link href={href} className={`${cls} hover:bg-paper`}>{children}</Link> : <div className={cls}>{children}</div>;
 }

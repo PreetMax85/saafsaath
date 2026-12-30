@@ -1,8 +1,8 @@
 import { randomInt, randomUUID } from "node:crypto";
-import { and, eq, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, or } from "drizzle-orm";
 import type { z } from "zod";
 import type { DB } from "@/db";
-import { blocks, notifications, user } from "@/db/schema";
+import { blocks, cleanups, notifications, participants, photos, user } from "@/db/schema";
 
 /** An error whose message is safe and useful to show to the person. */
 export class UserError extends Error {}
@@ -36,6 +36,34 @@ export async function isBlockedBetween(tx: Tx, a: string, b: string) {
     and(eq(blocks.blockerId, b), eq(blocks.blockedId, a)),
   )).limit(1);
   return rows.length > 0;
+}
+
+/** Everyone who has blocked, or been blocked by, this person. */
+export async function blockedWith(tx: Tx, id: string) {
+  const rows = await tx.select().from(blocks).where(or(eq(blocks.blockerId, id), eq(blocks.blockedId, id)));
+  return new Map(rows.map((b) => b.blockerId === id ? [b.blockedId, "mine" as const] : [b.blockerId, "theirs" as const]));
+}
+
+export const isModerator = (a: Actor | null) => a?.role === "moderator" && !a.suspendedAt;
+
+/** Cancels a cleanup, tells everyone in it, and drops photos nobody will ever see. */
+export async function cancelWithReason(tx: Tx, c: typeof cleanups.$inferSelect, reason: string) {
+  await tx.update(cleanups).set({ status: "cancelled", cancelReason: reason }).where(eq(cleanups.id, c.id));
+  await tx.delete(photos).where(eq(photos.cleanupId, c.id));
+  const people = await tx.select({ id: participants.userId }).from(participants).where(and(
+    eq(participants.cleanupId, c.id), inArray(participants.status, ["pending", "joined", "here"]), ne(participants.userId, c.hostId)));
+  await notify(tx, people.map((p) => p.id), `Cancelled: “${c.title}”. ${reason}`, `/c/${c.id}`);
+}
+
+/** Takes someone out of everything unfinished: what they host is cancelled, what they joined loses them. */
+export async function withdrawEverywhere(tx: Tx, userId: string, reason: string) {
+  const unfinished = inArray(cleanups.status, ["open", "active"]);
+  // Locked first, so nobody can join while it is being cancelled.
+  const hosted = await tx.select().from(cleanups).where(and(eq(cleanups.hostId, userId), unfinished, isNull(cleanups.hiddenAt))).for("update");
+  for (const c of hosted) await cancelWithReason(tx, c, reason);
+  await tx.update(participants).set({ status: "removed" }).where(and(
+    eq(participants.userId, userId), inArray(participants.status, ["pending", "joined", "here"]),
+    inArray(participants.cleanupId, tx.select({ id: cleanups.id }).from(cleanups).where(unfinished))));
 }
 
 export async function notify(tx: Tx, userIds: string[], body: string, href: string) {

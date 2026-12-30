@@ -6,7 +6,7 @@ import { plus, T0 } from "./helpers";
 
 const f = (over: Partial<Finished> = {}): Finished => ({
   hostId: "h", startedAt: T0, endsAt: plus(60), bags: 6, hasBefore: true, hasAfter: true,
-  attendance: ["h", "a"].map((userId) => ({ userId, checkedInAt: T0, checkedOutAt: plus(60), shoutout: userId === "a" })), ...over,
+  attendance: ["h", "a"].map((userId) => ({ userId, checkedInAt: T0, checkedOutAt: plus(60), shoutout: userId === "a", proven: true })), ...over,
 });
 
 describe("points", () => {
@@ -17,11 +17,11 @@ describe("points", () => {
     for (const x of [h, a]) expect(x.breakdown.reduce((n, b) => n + b.points, 0)).toBe(x.points);
   });
   it("ignores time after the planned end", () => {
-    const late = f({ attendance: [{ userId: "h", checkedInAt: T0, checkedOutAt: plus(900), shoutout: false }] });
+    const late = f({ attendance: [{ userId: "h", checkedInAt: T0, checkedOutAt: plus(900), shoutout: false, proven: true }] });
     expect(awards(late)[0].minutes).toBe(60);
   });
   it("gives nothing for under 15 minutes", () => {
-    expect(awards(f({ attendance: [{ userId: "h", checkedInAt: plus(50), checkedOutAt: plus(60), shoutout: false }] }))).toEqual([]);
+    expect(awards(f({ attendance: [{ userId: "h", checkedInAt: plus(50), checkedOutAt: plus(60), shoutout: false, proven: true }] }))).toEqual([]);
   });
   it("caps inflated bag counts", () => {
     expect(awards(f({ bags: 1000 }))[0].breakdown.find((b) => b.label.includes("bags"))!.points).toBe(20);
@@ -30,6 +30,7 @@ describe("points", () => {
     expect(isVerified(f())).toBe(true);
     expect(isVerified(f({ hasAfter: false }))).toBe(false);
     expect(isVerified(f({ attendance: f().attendance.slice(0, 1) }))).toBe(false);
+    expect(isVerified(f({ attendance: f().attendance.map((a, i) => ({ ...a, proven: i === 0 })) }))).toBe(false);
   });
   it("limits shout-outs and finds levels", () => {
     expect([1, 5, 12].map(shoutoutLimit)).toEqual([1, 1, 2]);
