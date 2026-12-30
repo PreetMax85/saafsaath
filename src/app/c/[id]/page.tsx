@@ -50,7 +50,7 @@ export default async function CleanupPage({ params }: PageProps<"/c/[id]">) {
 
         {c.exact && c.phase !== "done" && c.phase !== "cancelled" && (
           <section className="card p-5" aria-label="Meeting point">
-            <h2 className="flex items-center gap-2"><MapPin size={20} aria-hidden />{c.exact.meetingPoint}</h2>
+            <h2 className="flex items-center gap-2"><MapPin size={20} className="shrink-0" aria-hidden />{c.exact.meetingPoint}</h2>
             <a className="link mt-2 inline-block" target="_blank" rel="noreferrer" href={`https://www.google.com/maps/dir/?api=1&destination=${c.exact.lat},${c.exact.lng}`}>Get directions</a>
           </section>
         )}
@@ -74,6 +74,8 @@ export default async function CleanupPage({ params }: PageProps<"/c/[id]">) {
           </section>
         )}
 
+        {c.inGroup && running && <a href="tel:112" className="btn btn-bad w-full"><Phone size={18} aria-hidden /> Emergency: call 112</a>}
+
         {c.requests.length > 0 && (
           <section><h2 className="mb-3">Asking to join</h2>
             <ul className="space-y-2">{c.requests.map((p) => (
@@ -85,16 +87,16 @@ export default async function CleanupPage({ params }: PageProps<"/c/[id]">) {
 
         {running && onSite && (
           <section><h2>Photos</h2><p className="hint mb-3">Photograph the place, not people. They stay private until the cleanup is finished.</p>
-            <div className="grid gap-3 sm:grid-cols-2"><PhotoButton id={c.id} kind="before" label="Take a before photo" done={c.photoKinds.before} /><PhotoButton id={c.id} kind="after" label="Take an after photo" done={c.photoKinds.after} /></div></section>
+            <div className="grid gap-3 sm:grid-cols-2"><PhotoButton id={c.id} kind="before" label="Take a before photo" done={c.photoKinds.before} /><PhotoButton id={c.id} kind="after" label="Take an after photo" done={c.photoKinds.after} later={!c.photoKinds.before} /></div></section>
         )}
         {c.photos.length > 0 && c.phase !== "done" && <Photos c={c} />}
         {c.myStatus === "here" && !c.isHost && running && <ActButton confirm="Leave now? Your time stops here." action={checkOut.bind(null, c.id)}>I&apos;m leaving now</ActButton>}
 
         {c.isHost && running && (
-          <details className="card p-5" open={c.phase === "wrapup"}><summary className="text-xl font-bold">Finish and count bags</summary><div className="mt-5"><FinishForm id={c.id} photoKinds={c.photoKinds} people={c.people.filter((p) => p.checkedInAt && p.userId !== c.host.id)} /></div></details>
+          <details className="card p-5" open={c.phase === "wrapup" || c.photoKinds.after}><summary className="text-xl font-bold">Finish and count bags</summary><div className="mt-5"><FinishForm id={c.id} photoKinds={c.photoKinds} people={c.people.filter((p) => p.checkedInAt && p.userId !== c.host.id)} /></div></details>
         )}
 
-        {me && c.inGroup && c.phase !== "cancelled" && <Chat id={c.id} meId={me.id} messages={c.chat} open={c.phase !== "expired"} />}
+        {me && c.inGroup && c.phase !== "cancelled" && <Chat id={c.id} meId={me.id} messages={c.chat} done={c.phase === "done"} open={c.phase !== "expired"} />}
       </div>
 
       <aside className="mt-8 space-y-6 lg:mt-0">
@@ -117,7 +119,6 @@ export default async function CleanupPage({ params }: PageProps<"/c/[id]">) {
                   {c.isHost && p.userId !== c.host.id && c.phase !== "done" && <ActButton className="link text-sm" confirm={`Remove ${p.name}? They can't rejoin.`} action={removePerson.bind(null, c.id, p.userId)}>Remove</ActButton>}</span>
               </li>))}</ul></section>
         )}
-        {c.inGroup && running && <a href="tel:112" className="btn btn-bad w-full"><Phone size={18} aria-hidden /> Emergency: call 112</a>}
         <div className="flex flex-wrap gap-2">
           <ShareButton path={here} className="btn btn-sm" text={c.phase === "done" ? `We collected ${plural(c.bags ?? 0, "bag")} in ${c.area}.` : `Come clean with us in ${c.area}, ${fmtWhen(c.startsAt)}.`} />
           {me && !c.isHost && <ReportButton type="cleanup" id={c.id} ownerId={c.host.id ?? undefined} ownerName={c.host.name} />}
@@ -151,7 +152,7 @@ function Impact({ c }: { c: CleanupView }) {
         <div className="p-6">
           <p className="num text-7xl text-vis">{c.bags}</p><p className="text-xl font-semibold">{c.bags === 1 ? "bag" : "bags"} off the street{c.weightKg ? `, about ${c.weightKg} kg` : ""}</p>
           <p className="mt-4">{plural(c.going, "person", "people")}, {fmtDuration(c.minutes)} of cleaning in total.{c.disposal && ` ${DISPOSAL[c.disposal]}.`}</p>
-          <p className="mt-3 flex items-center gap-2">{c.verified ? <><BadgeCheck size={20} className="text-vis" aria-hidden /> Verified: two or more people checked in, and both photos</> : "Self-reported, so it doesn't count towards rankings"}</p>
+          <p className="mt-3 flex items-center gap-2">{c.verified ? <><BadgeCheck size={20} className="shrink-0 text-vis" aria-hidden /> Verified: two or more people checked in, and both photos</> : "Self-reported, so it doesn't count towards rankings"}</p>
         </div>
       </section>
       {c.recap && <blockquote className="border-l-4 border-vis pl-4 text-lg">{c.recap}</blockquote>}

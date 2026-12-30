@@ -19,11 +19,11 @@ export function Nav({ unread }: { unread: number }) {
         {items.map(({ href, label, icon: Icon }) => {
           const on = href === "/" ? path === "/" : path.startsWith(href);
           return (
-            <li key={href} className="flex-1 sm:flex-none">
-              <Link href={href} aria-current={on ? "page" : undefined} className={`relative flex min-h-14 flex-col items-center justify-center gap-0.5 px-4 text-sm font-semibold sm:min-h-11 sm:flex-row sm:gap-2 sm:rounded-lg sm:text-base ${on ? "text-ink underline decoration-[3px] underline-offset-8 sm:decoration-vis" : "text-mute"} ${href === "/new" ? "sm:bg-vis sm:text-ink sm:no-underline" : "sm:text-white"}`}>
-                <span className={href === "/new" ? "rounded-full bg-vis p-1.5 text-ink sm:bg-transparent sm:p-0" : ""}><Icon size={20} aria-hidden /></span>
+            <li key={href} className="min-w-0 flex-1 sm:flex-none">
+              <Link href={href} aria-current={on ? "page" : undefined} className={`relative flex min-h-14 flex-col items-center justify-center px-1 text-[min(.875rem,18px)] font-semibold sm:min-h-11 sm:flex-row sm:gap-2 sm:rounded-lg sm:px-4 sm:text-base ${on ? "text-ink underline decoration-[3px] underline-offset-8 sm:decoration-vis" : "text-mute"} ${href === "/new" ? "sm:bg-vis sm:text-ink sm:no-underline" : "sm:text-white"}`}>
+                <span className={`grid size-8 place-items-center sm:size-auto ${href === "/new" ? "rounded-full bg-vis text-ink sm:bg-transparent" : ""}`}><Icon size={20} aria-hidden /></span>
                 {label}
-                {href === "/me" && unread > 0 && <span className="absolute right-[calc(50%-22px)] top-1.5 rounded-full bg-live px-1.5 text-xs leading-4 text-white sm:static">{unread}<span className="sr-only"> unread</span></span>}
+                {href === "/me" && unread > 0 && <span className="absolute right-[calc(50%-28px)] top-0.5 rounded-full bg-live px-1.5 text-xs leading-4 text-white sm:static">{unread}<span className="sr-only"> unread</span></span>}
               </Link>
             </li>
           );

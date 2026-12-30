@@ -72,11 +72,11 @@ async function shrink(file: File) {
   return new Promise<Blob>((ok, no) => c.toBlob((b) => b ? ok(b) : no(new Error("encode")), "image/jpeg", 0.8));
 }
 
-export function PhotoButton({ id, kind, label, done }: { id: string; kind: "before" | "after" | "spot"; label: string; done?: boolean }) {
+export function PhotoButton({ id, kind, label, done, later }: { id: string; later?: boolean; kind: "before" | "after" | "spot"; label: string; done?: boolean }) {
   const { pending, error, run, setError } = useAct();
   return (
     <div>
-      <label className={`btn w-full ${done ? "" : "btn-go"} ${pending ? "opacity-60" : ""} has-focus-visible:outline-3`}>
+      <label className={`btn w-full ${done || later ? "" : "btn-go"} ${pending ? "opacity-60" : ""} has-focus-visible:outline-3`}>
         <Camera size={20} aria-hidden /> {pending ? "Uploading…" : done ? `Add another ${kind} photo` : label}
         <input type="file" accept="image/*" capture="environment" className="sr-only" disabled={pending} onChange={async (e) => {
           const file = e.target.files?.[0];

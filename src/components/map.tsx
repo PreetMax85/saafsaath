@@ -18,6 +18,7 @@ export function MapView({ pins = [], selected, onSelect, onPick, center = BRAND.
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<MapT | null>(null);
   const markers = useRef<Marker[]>([]);
+  const fitted = useRef("");
   const cb = useRef({ onSelect, onPick });
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
   const [locError, setLocError] = useState("");
@@ -37,7 +38,12 @@ export function MapView({ pins = [], selected, onSelect, onPick, center = BRAND.
         });
         m.touchZoomRotate.disableRotation();
         m.addControl(new gl.NavigationControl({ showCompass: false }), "top-right");
-        m.once("load", () => setState("ready"));
+        m.once("load", () => {
+          setState("ready");
+          // On a phone the open credit covers pins, so start with it folded behind its "i" button.
+          const credit = box.current?.querySelector(".maplibregl-ctrl-attrib");
+          if (m.getContainer().clientWidth < 640) { credit?.classList.remove("maplibregl-compact-show"); credit?.removeAttribute("open"); }
+        });
         m.on("error", () => setState((s) => (s === "loading" ? "failed" : s)));
         m.on("moveend", () => { const c = m.getCenter(); cb.current.onPick?.({ lat: c.lat, lng: c.lng }); });
         map.current = m;
@@ -60,15 +66,26 @@ export function MapView({ pins = [], selected, onSelect, onPick, center = BRAND.
         const el = document.createElement(cb.current.onSelect ? "button" : "div");
         el.setAttribute("aria-label", p.label);
         el.title = p.label;
+        el.className = "pin-hit";
+        const small = p.type === "spot" || p.type === "hazard";
         // MapLibre positions the outer element with a transform, so the pin is styled on an inner one.
         const pin = document.createElement("div");
         pin.className = `pin ${p.type === "live" ? "pin-live" : p.type === "spot" ? "pin-spot" : p.type === "hazard" ? "pin-spot pin-hazard" : ""} ${p.id === selected ? "pin-on" : ""}`;
         if (p.count !== undefined) { const s = document.createElement("span"); s.textContent = String(p.count); pin.append(s); }
         el.append(pin);
-        if (cb.current.onSelect) el.onclick = () => cb.current.onSelect?.(p.id);
-        return new gl.Marker({ element: el }).setLngLat([p.lng, p.lat]).addTo(m);
+        if (cb.current.onSelect) el.onclick = () => {
+          // Pins on top of each other: zoom in until they separate, then select.
+          const at = m.project([p.lng, p.lat]);
+          const crowded = pins.some((o) => o.id !== p.id && at.dist(m.project([o.lng, o.lat])) < 34);
+          if (crowded && m.getZoom() < 15) m.jumpTo({ center: [p.lng, p.lat], zoom: Math.min(m.getZoom() + 2, 15) });
+          else cb.current.onSelect?.(p.id);
+        };
+        return new gl.Marker({ element: el, anchor: small ? "center" : "bottom" }).setLngLat([p.lng, p.lat]).addTo(m);
       });
-      if (fit && pins.length > 1) {
+      // Only when the set of places changes, so refreshes and taps keep the person's own view.
+      const ids = pins.map((p) => p.id).sort().join();
+      if (fit && pins.length > 0 && ids !== fitted.current) {
+        fitted.current = ids;
         const b = new gl.LngLatBounds();
         pins.forEach((p) => b.extend([p.lng, p.lat]));
         m.fitBounds(b, { padding: 60, maxZoom: 13.5, animate: false });

@@ -90,13 +90,13 @@ export function CancelForm({ id }: { id: string }) {
   );
 }
 
-export function Chat({ id, meId, messages, open }: { id: string; meId: string; open: boolean; messages: { id: string; body: string; at: Date; userId: string; name: string }[] }) {
+export function Chat({ id, meId, messages, open, done }: { id: string; done: boolean; meId: string; open: boolean; messages: { id: string; body: string; at: Date; userId: string; name: string }[] }) {
   const { pending, error, run } = useAct();
   const [body, setBody] = useState("");
   return (
     <section aria-label="Group chat">
       <h2 className="mb-3">Group chat</h2>
-      {messages.length === 0 && <p className="hint">No messages yet. Say when you&apos;ll arrive.</p>}
+      {messages.length === 0 && <p className="hint">No messages yet.{!done && " Say when you'll arrive."}</p>}
       <ul className="max-h-96 space-y-2 overflow-y-auto">
         {messages.map((m) => (
           <li key={m.id} className={`flex ${m.userId === meId ? "justify-end" : ""}`}>

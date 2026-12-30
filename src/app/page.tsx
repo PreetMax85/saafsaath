@@ -36,7 +36,7 @@ export default async function Home() {
           <span>{next.phase === "active" ? "On now" : next.phase === "wrapup" && next.isHost ? "Finish up" : fmtWhen(next.startsAt)}: {next.title}</span><span className="underline underline-offset-4">Open</span>
         </Link>
       )}
-      <div id="cleanups"><Explore cleanups={cleanups} spots={spots} /></div>
+      <div id="cleanups"><Explore cleanups={cleanups} spots={spots} tall={!!me} /></div>
     </>
   );
 }

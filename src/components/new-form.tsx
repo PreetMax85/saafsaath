@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { MapView } from "./map";
 import { Chips, ErrorText, Radios, useAct } from "./ui";
 import { createCleanup } from "@/app/actions";
@@ -13,7 +13,9 @@ type Spot = { id: string; lat: number; lng: number; place: string };
 
 export function NewForm({ spot, today, initialKind }: { spot: Spot | null; today: string; initialKind: "live" | "drive" }) {
   const router = useRouter();
-  const { pending, error, run, setError } = useAct();
+  const { pending, error, run } = useAct();
+  const where = useRef<HTMLDivElement>(null);
+  const [noPlace, setNoPlace] = useState(false);
   const [kind, setKind] = useState(initialKind);
   const [pos, setPos] = useState<{ lat: number; lng: number } | null>(spot && { lat: spot.lat, lng: spot.lng });
   const [focus, setFocus] = useState<Focus[]>(["mixed"]);
@@ -23,7 +25,7 @@ export function NewForm({ spot, today, initialKind }: { spot: Spot | null; today
 
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!pos) return setError("Move the map to where you'll meet.");
+    if (!pos) { setNoPlace(true); where.current?.focus(); return where.current?.scrollIntoView({ block: "start" }); }
     const d = new FormData(e.currentTarget);
     const day = d.get("day"), time = d.get("time");
     run(() => createCleanup(kind, {
@@ -44,10 +46,11 @@ export function NewForm({ spot, today, initialKind }: { spot: Spot | null; today
           <label><span className="label">Start time</span><input className="field" type="time" name="time" required defaultValue="07:30" /></label>
         </div>
       )}
-      <div>
+      <div ref={where} tabIndex={-1} className="scroll-mt-4 outline-none">
         <p className="label">Where will you meet?</p>
         <p className="hint mb-2">Drag the map so the pin sits on a public place. Others see only the rough area until they&apos;re in your group.</p>
         <MapView onPick={setPos} center={spot ?? BRAND.center} zoom={spot ? 16 : 13} className="h-72 rounded-[14px] border border-line" />
+        {noPlace && !pos && <ErrorText>Move the map to where you&apos;ll meet.</ErrorText>}
         <p className="hint mt-1" aria-live="polite">{pos ? `Shown publicly as: ${areaFor(pos)}` : "Tap “Near me” or drag the map."}</p>
       </div>
       <label className="block"><span className="label">Meeting point</span><input className="field" name="meetingPoint" required minLength={4} maxLength={160} defaultValue={spot?.place} placeholder="Main gate, next to the tea stall" /><span className="hint">Only people in your group see this.</span></label>

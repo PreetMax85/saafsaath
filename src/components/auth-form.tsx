@@ -26,6 +26,7 @@ export function AuthForm({ next, google, demo }: { next: string; google: boolean
   return (
     <div className="space-y-5">
       <h1>{mode === "in" ? "Log in" : "Create your account"}</h1>
+      {mode === "in" && next !== "/" && <p>Log in or create an account to continue.</p>}
       {google && <button type="button" className="btn w-full" disabled={busy} onClick={() => go(() => authClient.signIn.social({ provider: "google", callbackURL: next }))}>Continue with Google</button>}
       <form onSubmit={submit} className="space-y-4">
         {mode === "up" && <label className="block"><span className="label">Your name</span><input className="field" name="name" autoComplete="name" required minLength={2} maxLength={60} /><span className="hint">People you clean with will see this.</span></label>}

@@ -12,7 +12,7 @@ export function ProfileView({ p }: { p: NonNullable<Awaited<ReturnType<typeof ge
         <div className="p-6"><h1>{p.name}</h1><p className="mt-1">{[p.crew, p.homeArea].filter(Boolean).join(", ") || `Joined ${fmtDate(p.createdAt)}`}</p>
           <p className="mt-5 text-xl font-bold text-vis">{level.name}</p>
           <p>{plural(p.totals.points, "point")}{level.next && `. ${level.next.at - p.totals.points} more to ${level.next.name}`}</p>
-          {level.next && <progress className="mt-2 h-2 w-full accent-vis" max={level.next.at - level.at} value={p.totals.points - level.at} aria-label={`Progress to ${level.next.name}`} />}
+          {level.next && <progress className="meter mt-2 h-2 w-full" max={level.next.at - level.at} value={p.totals.points - level.at} aria-label={`Progress to ${level.next.name}`} />}
         </div></section>
       <dl className="grid grid-cols-3 gap-3 text-center">{([["Cleanups", p.totals.cleanups], ["Hosted", p.totals.hosted], ["Time", `${(p.totals.minutes / 60).toFixed(1)} hr`]] as const).map(([k, v]) => <div key={k} className="card flex flex-col-reverse p-4"><dt className="hint">{k}</dt><dd className="num text-2xl">{v}</dd></div>)}</dl>
       <section><h2 className="mb-3">Cleanups</h2>
