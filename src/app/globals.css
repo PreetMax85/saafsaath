@@ -19,7 +19,7 @@
 @layer base {
   html { background: var(--color-paper); }
   body { color: var(--color-ink); font-family: var(--font-sans); font-size: 17px; font-weight: 500; line-height: 1.45; }
-  h1, h2, h3 { line-height: 1.05; text-wrap: balance; font-weight: 800; letter-spacing: -0.015em; }
+  h1, h2, h3 { line-height: 1.05; text-wrap: balance; font-weight: 800; letter-spacing: -0.015em; overflow-wrap: anywhere; }
   h1 { font-size: clamp(2.1rem, 8vw, 3rem); }
   h2 { font-size: 1.5rem; }
   h3 { font-size: 1.2rem; }
@@ -30,6 +30,7 @@
 @layer components {
   /* This typeface sits high in its line box, so labels get a little extra space above. */
   .btn { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 52px; padding: .75rem 1.25rem .5rem; border-radius: 16px; font-weight: 700; font-size: 1.1rem; line-height: 1.15; background: #dfe9fb; text-align: center; }
+  :where(.card) .btn { background: #fff; }
   .btn > svg, .chip > svg { margin-top: -.2rem; flex: none; }
   .btn:hover { background: #cfdef8; }
   .btn:disabled { opacity: .55; cursor: progress; }
@@ -48,6 +49,7 @@
   .hint { color: var(--color-mute); font-size: 1rem; line-height: 1.35; }
   .card { background: var(--color-card); border-radius: var(--radius-card); }
   .chip { display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; padding: .55rem 1rem .35rem; border-radius: 999px; background: #dfe9fb; font-weight: 600; line-height: 1.2; }
+  :where(.card) .chip { background: #fff; }
   .chip:has(:checked), .chip-on { background: var(--color-ink); color: #fff; }
   .chip:has(:focus-visible) { outline: 3px solid var(--color-leaf); outline-offset: 2px; }
   .chip input { position: absolute; opacity: 0; pointer-events: none; }
@@ -58,6 +60,9 @@
   .meter::-moz-progress-bar { background: var(--color-leaf); }
   /* The painted kerb along Indian roads. */
   .kerb { height: 10px; background: repeating-linear-gradient(90deg, #d92d20 0 28px, #fff 28px 56px); }
+  /* Under a title it needs the road below it, or the white blocks vanish into the page. */
+  .bg-vis > .kerb:last-child { height: 14px; border-bottom: 4px solid var(--color-leaf); }
+  .bg-vis > .kerb:first-child { height: 14px; border-top: 4px solid var(--color-leaf); }
 }
 /* Map pins. The outer element is placed by the map, so only inner parts are styled freely. */
 .pin { width: 34px; height: 34px; border-radius: 50% 50% 50% 4px; rotate: -45deg; border: 3px solid #fff; background: var(--color-live); box-shadow: 0 3px 8px rgb(10 42 94 / .4); }
@@ -69,6 +74,7 @@
 .pin-tag > b { padding-top: 3px; font-weight: 700; }
 .pin-tag::after { content: ""; position: absolute; left: 50%; bottom: -7px; translate: -50%; border: 8px solid transparent; border-top-color: var(--color-ink); border-bottom: 0; }
 .pin-tag > i { display: grid; place-items: center; width: 34px; height: 34px; padding-top: 2px; border-radius: 50%; font-style: normal; }
+.pin-many { display: grid; place-items: center; width: 42px; height: 42px; padding-top: 3px; border: 3px solid #fff; border-radius: 50%; background: var(--color-ink); color: #fff; font: 800 17px/1 var(--font-sans); box-shadow: 0 3px 10px rgb(10 42 94 / .45); }
 .pin-now { background: var(--color-live); }
 .pin-now::after { border-top-color: var(--color-live); }
 .pin-you { width: 22px; height: 22px; border-radius: 50%; background: var(--color-leaf); border: 4px solid #fff; box-shadow: 0 0 0 6px rgb(11 74 168 / .25), 0 2px 6px rgb(10 42 94 / .4); }

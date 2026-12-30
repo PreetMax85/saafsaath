@@ -1,0 +1,1 @@
+ALTER TABLE "user" ADD COLUMN "member_no" text;

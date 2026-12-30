@@ -1,5 +1,5 @@
 import { faceOf } from "@/lib/art";
-import { fmtTime, fmtWhen } from "@/lib/format";
+import { fmtDay, fmtTime } from "@/lib/format";
 import { and, asc, count, desc, eq, gt, gte, inArray, isNull, ne, sql } from "drizzle-orm";
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
@@ -9,11 +9,11 @@ import {
   type ParticipantStatus,
 } from "@/db/schema";
 import { areaFor, coarsen, distanceM } from "@/domain/geo";
-import { canJoin, HOUR, phaseOf, START_EARLY_MS, type Phase } from "@/domain/lifecycle";
+import { canJoin, HOUR, phaseOf, START_EARLY_MS, WRAPUP_MS, type Phase } from "@/domain/lifecycle";
 import { DISPOSAL, FOCUS, GEAR, keysOf } from "@/domain/options";
 import { awards, isVerified, maxBags, RULES, shoutoutLimit, type Finished } from "@/domain/points";
 import {
-  assertCanAct, assertSafety, blockedWith, cancelWithReason, checkinCode, isBlockedBetween, isModerator, newId, notify, parse, shortId, UserError,
+  assertCanAct, assertSafety, blockedWith, cancelWithReason, checkinCode, isBlockedBetween, isModerator, newId, notify, parse, reachable, shortId, UserError,
   type Actor, type Tx,
 } from "./core";
 
@@ -112,7 +112,8 @@ export async function createCleanup(db: DB, me: Actor, kind: "live" | "drive", r
     await tx.insert(cleanups).values({
       id, hostId: me.id, spotId: input.spotId ?? null, kind, status: live ? "active" : "open",
       title: input.title, note: input.note, focus: input.focus, gearNeeded: input.gearNeeded,
-      area: areaFor(input), lat: input.lat, lng: input.lng, meetingPoint: input.meetingPoint,
+      // From the shifted point: the exact one would give away which side of a boundary it is on.
+      area: areaFor(pub), lat: input.lat, lng: input.lng, meetingPoint: input.meetingPoint,
       publicLat: pub.lat, publicLng: pub.lng, startsAt: input.startsAt,
       endsAt: new Date(+input.startsAt + input.minutes * 60_000), startedAt: live ? now : null,
       capacity: input.capacity, needsApproval: input.needsApproval, checkinCode: checkinCode(), createdAt: now,
@@ -151,7 +152,8 @@ export async function editCleanup(db: DB, me: Actor, id: string, raw: unknown, n
         if (+startsAt < +now + 10 * 60_000) throw new UserError("Pick a start time in the future.");
         if (+startsAt > +now + 180 * 24 * HOUR) throw new UserError("Drives can be planned up to six months ahead.");
       }
-      if (+startsAt !== +c.startsAt || +endsAt !== +c.endsAt) { Object.assign(set, { startsAt, endsAt }); news.push(`it's now ${fmtWhen(startsAt, now)} to ${fmtTime(endsAt)}`); }
+      if (endsAt <= now) throw new UserError("That would end it before now. Pick a later start or a longer time.");
+      if (+startsAt !== +c.startsAt || +endsAt !== +c.endsAt) { Object.assign(set, { startsAt, endsAt }); news.push(`it's now ${fmtDay(startsAt)}, ${fmtTime(startsAt)} to ${fmtTime(endsAt)}`); }
       if (input.lat !== undefined && input.lng !== undefined && distanceM(c, { lat: input.lat, lng: input.lng }) > 5) {
         const at = { lat: input.lat, lng: input.lng };
         if (c.spotId) {
@@ -159,14 +161,20 @@ export async function editCleanup(db: DB, me: Actor, id: string, raw: unknown, n
           if (s && distanceM(s, at) > 500) throw new UserError("Your meeting point is too far from the spot you picked.");
         }
         const pub = coarsen(at);
-        Object.assign(set, { ...at, publicLat: pub.lat, publicLng: pub.lng, area: areaFor(at) });
+        Object.assign(set, { ...at, publicLat: pub.lat, publicLng: pub.lng, area: areaFor(pub) });
         news.push("the place on the map has moved");
       }
     }
     if (input.meetingPoint !== c.meetingPoint) news.push("the meeting point has changed");
     await tx.update(cleanups).set(set).where(eq(cleanups.id, id));
+    await fillPlaces(tx, { ...c, ...set }, now);
     // The new meeting point itself stays on the page: people still waiting for a yes also get this.
-    if (news.length) await notify(tx, people.map((p) => p.id).filter((p) => p !== me.id), `“${input.title}” has changed: ${news.join(", ")}. Check the details before you go.`, `/c/${id}`);
+    if (news.length) {
+      // Only the latest unread change is kept, so editing over and over can't be used to pester anyone.
+      const href = `/c/${id}#details`;
+      await tx.delete(notifications).where(and(eq(notifications.href, href), isNull(notifications.readAt)));
+      await notify(tx, await reachable(tx, me.id, people.map((p) => p.id)), `“${input.title}” has changed: ${news.join(", ")}. Check the details before you go.`, href);
+    }
   });
 }
 
@@ -186,12 +194,37 @@ export async function addTime(db: DB, me: Actor, id: string, now = new Date()) {
         .where(and(ne(participants.cleanupId, id), eq(participants.status, "here"), eq(cleanups.status, "active"), gt(cleanups.endsAt, now)));
       await tx.update(participants).set({ status: "left", checkedOutAt: c.endsAt })
         .where(and(eq(participants.cleanupId, id), eq(participants.status, "here"), inArray(participants.userId, elsewhere)));
+      // After a longer gap most people have gone home, and few tap "I'm leaving". Those who stayed can tap "I'm back".
+      if (+now - +c.endsAt > 10 * 60_000) await tx.update(participants).set({ status: "left", checkedOutAt: c.endsAt })
+        .where(and(eq(participants.cleanupId, id), eq(participants.status, "here"), ne(participants.userId, me.id)));
+      // Nobody can show they were cleaning between the end and now, so that gap doesn't count.
+      await tx.update(participants).set({ awayMs: sql`${participants.awayMs} + ${+now - +c.endsAt}` })
+        .where(and(eq(participants.cleanupId, id), eq(participants.status, "here")));
     }
     await tx.update(cleanups).set({ endsAt }).where(eq(cleanups.id, id));
   });
 }
 
 /* ---------- joining ---------- */
+
+const seatsTaken = async (tx: Tx, id: string) => (await tx.select({ n: count() }).from(participants)
+  .where(and(eq(participants.cleanupId, id), inArray(participants.status, TAKES_SEAT))))[0].n;
+
+/** Moves people from the waiting list into free places. With approval on, the host decides instead. */
+async function fillPlaces(tx: Tx, c: Cleanup, now: Date) {
+  if (c.needsApproval || !canJoin(phaseOf(c, now))) return;
+  let free = c.capacity - await seatsTaken(tx, c.id);
+  if (free <= 0) return;
+  const waiting = await tx.select({ id: participants.userId }).from(participants)
+    .where(and(eq(participants.cleanupId, c.id), eq(participants.status, "pending"))).orderBy(asc(participants.joinedAt));
+  for (const { id: userId } of waiting) {
+    if (free <= 0) break;
+    try { await assertNoBlocks(tx, c.id, userId, true); } catch { continue; }
+    await setPart(tx, c.id, userId, { status: "joined" });
+    await notify(tx, [userId], `A place came up, so you're in! “${c.title}” now shows the exact meeting point.`, `/c/${c.id}`);
+    free--;
+  }
+}
 
 export async function joinCleanup(db: DB, me: Actor, id: string, rawBringing: unknown, now = new Date()) {
   assertSafety(me);
@@ -207,26 +240,30 @@ export async function joinCleanup(db: DB, me: Actor, id: string, rawBringing: un
     if (p && p.status !== "withdrawn") return p.status;
     if (p && p.joins >= MAX_JOINS) throw new UserError("You've joined and left this cleanup too many times.");
     await assertNoBlocks(tx, id, me.id);
-    const [{ n }] = await tx.select({ n: count() }).from(participants)
-      .where(and(eq(participants.cleanupId, id), inArray(participants.status, TAKES_SEAT)));
-    if (n >= c.capacity) throw new UserError("This cleanup is full.");
-    const status = c.needsApproval ? "pending" as const : "joined" as const;
-    const row = { status, bringing, joinedAt: now, checkedInAt: null, checkinMethod: null, checkedOutAt: null, joins: (p?.joins ?? 0) + 1 };
+    await fillPlaces(tx, c, now);
+    const full = await seatsTaken(tx, id) >= c.capacity;
+    if (full) {
+      const [{ n }] = await tx.select({ n: count() }).from(participants).where(and(eq(participants.cleanupId, id), eq(participants.status, "pending")));
+      if (c.capacity === 1 || n >= Math.max(20, c.capacity)) throw new UserError("This cleanup is full.");
+    }
+    const status = c.needsApproval || full ? "pending" as const : "joined" as const;
+    const row = { status, bringing, joinedAt: now, checkedInAt: null, checkinMethod: null, checkedOutAt: null, awayMs: 0, joins: (p?.joins ?? 0) + 1 };
     if (p) await setPart(tx, id, me.id, row);
     else await tx.insert(participants).values({ cleanupId: id, userId: me.id, ...row });
-    await notify(tx, [c.hostId], status === "pending" ? `${me.name} wants to join “${c.title}”` : `${me.name} joined “${c.title}”`, `/c/${id}`);
+    await notify(tx, [c.hostId], status === "pending" ? `${me.name} ${full ? "is waiting for a place in" : "wants to join"} “${c.title}”` : `${me.name} joined “${c.title}”`, `/c/${id}`, me.id);
     return status;
   });
 }
 
-export async function leaveCleanup(db: DB, me: Actor, id: string) {
+export async function leaveCleanup(db: DB, me: Actor, id: string, now = new Date()) {
   return db.transaction(async (tx) => {
     const c = await lock(tx, id);
     if (c.hostId === me.id) throw new UserError("You're the host. Cancel the cleanup instead.");
     const p = await partOf(tx, id, me.id);
     if (p?.status !== "pending" && p?.status !== "joined") throw new UserError("You can't leave at this point.");
     await setPart(tx, id, me.id, { status: "withdrawn" });
-    if (p.status === "joined") await notify(tx, [c.hostId], `${me.name} can't make it to “${c.title}”`, `/c/${id}`);
+    if (p.status === "joined") await notify(tx, [c.hostId], `${me.name} can't make it to “${c.title}”`, `/c/${id}`, me.id);
+    await fillPlaces(tx, c, now);
   });
 }
 
@@ -237,21 +274,22 @@ export async function answerRequest(db: DB, me: Actor, id: string, userId: strin
     if (p?.status !== "pending") throw new UserError("That request has already been answered.");
     if (accept) {
       await assertNoBlocks(tx, id, userId, true);
-      if (!canJoin(phaseOf(c, now))) throw new UserError("This cleanup has ended.");
-      const [{ n }] = await tx.select({ n: count() }).from(participants)
-        .where(and(eq(participants.cleanupId, id), inArray(participants.status, TAKES_SEAT)));
-      if (n >= c.capacity) throw new UserError("This cleanup is full.");
+      // Also once the time is up, for someone who came but was never let in.
+      const phase = phaseOf(c, now);
+      if (!canJoin(phase) && phase !== "wrapup") throw new UserError("This cleanup has ended.");
+      if (await seatsTaken(tx, id) >= c.capacity) throw new UserError("This cleanup is full.");
     }
     await setPart(tx, id, userId, { status: accept ? "joined" : "removed" });
     await notify(tx, [userId], accept ? `You're in! “${c.title}” now shows the exact meeting point.` : `The host couldn't add you to “${c.title}”.`, `/c/${id}`);
   });
 }
 
-/** Lets everyone in, first come first served, until it's full. Returns how many got in. */
-export async function acceptAll(db: DB, me: Actor, id: string, now = new Date()) {
+/** Lets in the people the host was shown, first come first served, until it's full. Returns how many got in. */
+export async function acceptAll(db: DB, me: Actor, id: string, shown: unknown, now = new Date()) {
   assertCanAct(me);
+  const ids = parse(z.array(z.string()).min(1).max(500), shown);
   const waiting = await db.select({ id: participants.userId }).from(participants)
-    .where(and(eq(participants.cleanupId, id), eq(participants.status, "pending"))).orderBy(asc(participants.joinedAt));
+    .where(and(eq(participants.cleanupId, id), eq(participants.status, "pending"), inArray(participants.userId, ids))).orderBy(asc(participants.joinedAt));
   let n = 0;
   let problem: UserError | undefined;
   for (const p of waiting) {
@@ -261,14 +299,16 @@ export async function acceptAll(db: DB, me: Actor, id: string, now = new Date())
   return n;
 }
 
-export async function removePerson(db: DB, me: Actor, id: string, userId: string) {
+export async function removePerson(db: DB, me: Actor, id: string, userId: string, now = new Date()) {
   return db.transaction(async (tx) => {
     const c = await lockAsHost(tx, id, me);
     if (userId === me.id) throw new UserError("You can't remove yourself.");
     if (c.status === "done") throw new UserError("This cleanup is already finished.");
-    if (!(await partOf(tx, id, userId))) throw new UserError("That person isn't in this cleanup.");
+    const p = await partOf(tx, id, userId);
+    if (!p || p.status === "removed" || p.status === "withdrawn") throw new UserError("That person isn't in this cleanup.");
     await setPart(tx, id, userId, { status: "removed" });
-    await notify(tx, [userId], `The host took you off “${c.title}”. Please don't go to the meeting point.`, `/c/${id}`);
+    await notify(tx, await reachable(tx, me.id, [userId]), `The host took you off “${c.title}”. Please don't go to the meeting point.`, `/c/${id}`);
+    await fillPlaces(tx, c, now);
   });
 }
 
@@ -288,6 +328,19 @@ export async function startCleanup(db: DB, me: Actor, id: string, now = new Date
     await notify(tx, others.map((o) => o.id), `“${c.title}” has started. Check in when you arrive.`, `/c/${id}`);
   });
 }
+
+/** For a host who ran a drive but never pressed Start. It goes straight to wrapping up, where they say who came. */
+export async function recordMissed(db: DB, me: Actor, id: string, now = new Date()) {
+  return db.transaction(async (tx) => {
+    const c = await lockAsHost(tx, id, me);
+    if (!canRecord(c, now)) throw new UserError("This cleanup can't be recorded any more.");
+    await tx.update(cleanups).set({ status: "active", startedAt: c.startsAt }).where(eq(cleanups.id, id));
+    await setPart(tx, id, me.id, { status: "here", ...addedAfter(c) });
+  });
+}
+const canRecord = (c: Cleanup, now: Date) => c.status === "open" && now > c.endsAt && +now <= +c.endsAt + WRAPUP_MS;
+/** Nobody knows when they arrived, so they get the shortest visit that earns points, and the attendance list shows no times. */
+const addedAfter = (c: Cleanup) => ({ checkedInAt: new Date(+c.endsAt - RULES.minMinutes * 60_000), checkedOutAt: null, checkinMethod: "after" as const, awayMs: 0 });
 
 /**
  * People check in with the code on the host's phone. Phone location isn't used:
@@ -317,18 +370,34 @@ export async function checkIn(db: DB, me: Actor, id: string, raw: unknown, now =
 
 /**
  * For someone whose phone is dead. They get their points, but the host's word alone doesn't verify a cleanup.
- * Once the time is up, the host can still say someone came. That counts as the shortest visit that earns points.
+ * Once the time is up, the host can still say someone came. After finishing, that only corrects the
+ * attendance list, because the points have been given out.
  */
 export async function markHere(db: DB, me: Actor, id: string, userId: string, now = new Date()) {
   return db.transaction(async (tx) => {
     const c = await lockAsHost(tx, id, me);
     const phase = phaseOf(c, now);
-    if (phase !== "active" && phase !== "wrapup") throw new UserError("Start the cleanup first.");
+    const fixing = phase === "done" && +now <= +c.endsAt + WRAPUP_MS;
+    if (phase !== "active" && phase !== "wrapup" && !fixing) throw new UserError(phase === "done" ? "It's too late to change this list." : "Start the cleanup first.");
     const p = await partOf(tx, id, userId);
     if (p?.status !== "joined") throw new UserError("That person isn't waiting to check in.");
+    if (fixing) return setPart(tx, id, userId, { ...addedAfter(c), status: "left", checkedOutAt: c.endsAt });
+    if (phase === "wrapup") return setPart(tx, id, userId, { ...addedAfter(c), status: "here" });
     await assertNowhereElse(tx, userId, id, now);
-    const late = new Date(Math.max(+c.endsAt - RULES.minMinutes * 60_000, +p.joinedAt));
-    await setPart(tx, id, userId, { status: "here", checkedInAt: phase === "active" ? now : late, checkinMethod: "host" });
+    await setPart(tx, id, userId, { status: "here", checkedInAt: now, checkinMethod: "host" });
+  });
+}
+
+/** Puts a wrong tap right. Only for people the host marked: a typed code is the person's own proof. */
+export async function undoHere(db: DB, me: Actor, id: string, userId: string, now = new Date()) {
+  return db.transaction(async (tx) => {
+    const c = await lockAsHost(tx, id, me);
+    const phase = phaseOf(c, now);
+    const p = await partOf(tx, id, userId);
+    if (userId === me.id || !p?.checkedInAt || p.checkinMethod === "code") throw new UserError("Only people you marked yourself can be undone.");
+    const paid = await tx.select({ id: pointEvents.id }).from(pointEvents).where(and(eq(pointEvents.cleanupId, id), eq(pointEvents.userId, userId)));
+    if (!["active", "wrapup"].includes(phase) && (phase !== "done" || paid.length)) throw new UserError("This cleanup is finished and they have their points, so it can't be undone.");
+    await setPart(tx, id, userId, { status: "joined", checkedInAt: null, checkedOutAt: null, checkinMethod: null, awayMs: 0 });
   });
 }
 
@@ -337,16 +406,19 @@ export async function addGuest(db: DB, me: Actor, id: string, raw: unknown, now 
   return db.transaction(async (tx) => {
     const c = await lockAsHost(tx, id, me);
     if (!["active", "wrapup"].includes(phaseOf(c, now))) throw new UserError("You can add people while the cleanup is running.");
-    const [{ n }] = await tx.select({ n: count() }).from(guests).where(eq(guests.cleanupId, id));
-    if (n >= 200) throw new UserError("That's the most people you can add by hand.");
+    const there = await tx.select({ name: guests.name }).from(guests).where(eq(guests.cleanupId, id));
+    if (there.some((g) => g.name.toLowerCase() === name.toLowerCase())) throw new UserError(`${name} is already on the list. If it's someone else, add a surname or roll number.`);
+    if (there.length >= 200) throw new UserError("That's the most people you can add by hand.");
     await tx.insert(guests).values({ id: newId(), cleanupId: id, name, addedAt: now });
   });
 }
 export async function removeGuest(db: DB, me: Actor, id: string, guestId: string) {
   return db.transaction(async (tx) => {
     const c = await lockAsHost(tx, id, me);
-    if (c.status !== "active") throw new UserError("This cleanup is already finished.");
-    await tx.delete(guests).where(and(eq(guests.id, guestId), eq(guests.cleanupId, id)));
+    const one = and(eq(guests.id, guestId), eq(guests.cleanupId, id));
+    // Afterwards they still count as someone who came, but their name can always go.
+    if (c.status === "done") await tx.update(guests).set({ name: "Guest" }).where(one);
+    else await tx.delete(guests).where(one);
   });
 }
 
@@ -366,10 +438,11 @@ export async function comeBack(db: DB, me: Actor, id: string, now = new Date()) 
   return db.transaction(async (tx) => {
     const c = await lock(tx, id);
     if (phaseOf(c, now) !== "active") throw new UserError("This cleanup has ended.");
+    if (await isBlockedBetween(tx, me.id, c.hostId)) throw new UserError("This cleanup is no longer available.");
     const p = await partOf(tx, id, me.id);
     if (p?.status !== "left" || !p.checkedInAt || !p.checkedOutAt) throw new UserError("You haven't left this cleanup.");
     await assertNowhereElse(tx, me.id, id, now);
-    await setPart(tx, id, me.id, { status: "here", checkedInAt: new Date(+p.checkedInAt + (+now - +p.checkedOutAt)), checkedOutAt: null });
+    await setPart(tx, id, me.id, { status: "here", awayMs: p.awayMs + (+now - +p.checkedOutAt), checkedOutAt: null });
   });
 }
 
@@ -391,8 +464,8 @@ export async function finishCleanup(db: DB, me: Actor, id: string, raw: unknown,
       .where(and(eq(participants.cleanupId, id), inArray(participants.status, ["here", "left"])));
     const others = people.filter((p) => p.userId !== me.id);
     const [{ n: extra }] = await tx.select({ n: count() }).from(guests).where(eq(guests.cleanupId, id));
-    const heads = people.length + extra;
-    if (input.bags > maxBags(heads)) throw new UserError(`${input.bags} bags is a lot for ${heads === 1 ? "one person" : `${heads} people`}. Check the number: the most you can log is ${maxBags(heads)}.`);
+    const heads = people.length + extra, most = maxBags(people.length, extra);
+    if (input.bags > most) throw new UserError(`${input.bags} bags is a lot for ${heads === 1 ? "one person" : `${heads} people`}. Check the number: the most you can log is ${most}.`);
     if (input.shoutouts.length > shoutoutLimit(people.length)) throw new UserError(`You can give ${shoutoutLimit(people.length)} shout-out${shoutoutLimit(people.length) > 1 ? "s" : ""} for a group this size.`);
     if (input.shoutouts.some((s) => !others.some((o) => o.userId === s.userId))) throw new UserError("Shout-outs are for people who checked in.");
     const shots = await tx.select({ kind: photos.kind }).from(photos).where(eq(photos.cleanupId, id));
@@ -401,7 +474,7 @@ export async function finishCleanup(db: DB, me: Actor, id: string, raw: unknown,
       hostId: me.id, startedAt: c.startedAt ?? c.startsAt, endsAt: c.endsAt, bags: input.bags,
       hasBefore: shots.some((s) => s.kind === "before"), hasAfter: shots.some((s) => s.kind === "after"),
       attendance: people.map((p) => ({
-        userId: p.userId, checkedInAt: p.checkedInAt!, checkedOutAt: p.checkedOutAt ?? now,
+        userId: p.userId, checkedInAt: p.checkedInAt!, checkedOutAt: p.checkedOutAt ?? now, awayMs: p.awayMs,
         proven: p.userId === me.id || p.checkinMethod === "code",
         shoutout: input.shoutouts.some((s) => s.userId === p.userId),
       })),
@@ -447,7 +520,7 @@ export async function postMessage(db: DB, me: Actor, id: string, raw: unknown, n
   const body = parse(z.string().trim().min(1, "Write a message first.").max(500), raw);
   const [c] = await db.select().from(cleanups).where(and(eq(cleanups.id, id), isNull(cleanups.hiddenAt)));
   const p = c && await partOf(db, id, me.id);
-  if (!p || !IN_GROUP.includes(p.status)) throw new UserError("Only people in this cleanup can post here.");
+  if (!p || !IN_GROUP.includes(p.status) || await isBlockedBetween(db, me.id, c.hostId)) throw new UserError("Only people in this cleanup can post here.");
   const [{ n }] = await db.select({ n: count() }).from(messages)
     .where(and(eq(messages.userId, me.id), gte(messages.createdAt, new Date(+now - 60_000))));
   if (n >= 10) throw new UserError("You're posting very quickly. Wait a moment.");
@@ -456,7 +529,7 @@ export async function postMessage(db: DB, me: Actor, id: string, raw: unknown, n
   const href = `/c/${id}#chat`;
   const group = await db.select({ id: participants.userId }).from(participants).where(and(eq(participants.cleanupId, id), inArray(participants.status, IN_GROUP)));
   const told = await db.select({ id: notifications.userId }).from(notifications).where(and(eq(notifications.href, href), isNull(notifications.readAt)));
-  await notify(db, group.map((g) => g.id).filter((g) => g !== me.id && !told.some((t) => t.id === g)), `New messages in “${c.title}”.`, href);
+  await notify(db, (await reachable(db, me.id, group.map((g) => g.id))).filter((g) => !told.some((t) => t.id === g)), `New messages in “${c.title}”.`, href);
 }
 
 /* ---------- reading ---------- */
@@ -465,6 +538,10 @@ export type CleanupCard = {
   id: string; kind: "live" | "drive"; phase: Phase; title: string; area: string; lat: number; lng: number;
   startsAt: string; endsAt: string; going: number; capacity: number; gearNeeded: string[]; focus: string[];
   hostName: string; hostFace: string | null; hostDone: number; mine: boolean;
+  /** Asked to join, and the host hasn't answered. */
+  asked: boolean;
+  /** People waiting for an answer. Always 0 unless it's your own cleanup. */
+  waiting: number;
 };
 
 const firstName = (n: string) => n.split(" ")[0];
@@ -481,17 +558,19 @@ const cardFields = {
 export async function listOpen(db: DB, viewer: Actor | null, now = new Date()): Promise<CleanupCard[]> {
   const blocked = viewer ? await blockedWith(db, viewer.id) : new Map();
   const mine = viewer
-    ? new Set((await db.select({ id: participants.cleanupId }).from(participants)
-      .where(and(eq(participants.userId, viewer.id), inArray(participants.status, ["pending", "joined", "here"])))).map((r) => r.id))
-    : new Set<string>();
+    ? new Map((await db.select({ id: participants.cleanupId, status: participants.status }).from(participants)
+      .where(and(eq(participants.userId, viewer.id), inArray(participants.status, ["pending", "joined", "here"])))).map((r) => [r.id, r.status]))
+    : new Map<string, ParticipantStatus>();
   const rows = await db.select(cardFields).from(cleanups).innerJoin(user, eq(user.id, cleanups.hostId))
     .where(and(inArray(cleanups.status, ["open", "active"]), gt(cleanups.endsAt, now), isNull(cleanups.hiddenAt), isNull(user.suspendedAt)))
     .orderBy(asc(cleanups.startsAt)).limit(200);
+  const asking = viewer ? new Map((await db.select({ id: participants.cleanupId, n: count() }).from(participants).innerJoin(cleanups, eq(cleanups.id, participants.cleanupId))
+    .where(and(eq(cleanups.hostId, viewer.id), eq(participants.status, "pending"))).groupBy(participants.cleanupId)).map((r) => [r.id, r.n])) : new Map<string, number>();
   return rows.filter((r) => !blocked.has(r.hostId) && (r.capacity > 1 || mine.has(r.id))).map(({ status, hostId, ...r }) => {
     void hostId;
     return {
       ...r, hostName: firstName(r.hostName), hostFace: faceOf(r.hostFace), phase: phaseOf({ status, startsAt: r.startsAt, endsAt: r.endsAt }, now),
-      startsAt: r.startsAt.toISOString(), endsAt: r.endsAt.toISOString(), mine: mine.has(r.id),
+      startsAt: r.startsAt.toISOString(), endsAt: r.endsAt.toISOString(), mine: mine.has(r.id), asked: mine.get(r.id) === "pending", waiting: asking.get(r.id) ?? 0,
     };
   });
 }
@@ -508,7 +587,7 @@ export async function getCleanup(db: DB, viewer: Actor | null, id: string, now =
 
   const all = (await db.select({
     userId: participants.userId, name: user.name, face: user.image, status: participants.status, bringing: participants.bringing,
-    checkedInAt: participants.checkedInAt, checkedOutAt: participants.checkedOutAt, checkinMethod: participants.checkinMethod, shoutout: participants.shoutout, crew: crews.name,
+    checkedInAt: participants.checkedInAt, checkedOutAt: participants.checkedOutAt, checkinMethod: participants.checkinMethod, awayMs: participants.awayMs, shoutout: participants.shoutout, crew: crews.name,
   }).from(participants).innerJoin(user, eq(user.id, participants.userId))
     .leftJoin(crewMembers, eq(crewMembers.userId, user.id)).leftJoin(crews, eq(crews.id, crewMembers.crewId))
     .where(eq(participants.cleanupId, id)).orderBy(asc(participants.joinedAt))).map((p) => ({ ...p, face: faceOf(p.face) }));
@@ -519,8 +598,8 @@ export async function getCleanup(db: DB, viewer: Actor | null, id: string, now =
   const canSeeExact = inGroup || isMod;
 
   const started = c.startedAt ?? c.startsAt;
-  const minutesOf = (p: { checkedInAt: Date | null; checkedOutAt: Date | null }) => p.checkedInAt
-    ? Math.max(0, Math.floor((Math.min(+(p.checkedOutAt ?? now), +c.endsAt) - Math.max(+p.checkedInAt, +started)) / 60_000)) : 0;
+  const minutesOf = (p: { checkedInAt: Date | null; checkedOutAt: Date | null; awayMs: number }) => p.checkedInAt
+    ? Math.max(0, Math.floor((Math.min(+(p.checkedOutAt ?? now), +c.endsAt) - Math.max(+p.checkedInAt, +started) - p.awayMs) / 60_000)) : 0;
   const extra = await db.select({ id: guests.id, name: guests.name }).from(guests).where(eq(guests.cleanupId, id)).orderBy(asc(guests.addedAt));
   const pics = await db.select({ id: photos.id, kind: photos.kind }).from(photos)
     .where(eq(photos.cleanupId, id)).orderBy(asc(photos.createdAt));
@@ -542,13 +621,14 @@ export async function getCleanup(db: DB, viewer: Actor | null, id: string, now =
     approx: { lat: c.publicLat, lng: c.publicLng },
     exact: canSeeExact ? { lat: c.lat, lng: c.lng, meetingPoint: c.meetingPoint } : null,
     checkinCode: isHost && phase === "active" ? c.checkinCode : null,
+    canRecord: isHost && canRecord(c, now), canFixList: isHost && phase === "done" && +now <= +c.endsAt + WRAPUP_MS,
     going: people.filter((p) => phase === "done" ? p.checkedInAt : TAKES_SEAT.includes(p.status)).length + (phase === "done" ? extra.length : 0),
     /** Names go to the host only: these people never signed up for anything. */
     guests: isHost ? extra : [], guestCount: canSeeExact || phase === "done" ? extra.length : 0,
-    minutes: people.reduce((n, p) => n + (p.checkedInAt && p.checkedOutAt ? Math.max(0, +p.checkedOutAt - +p.checkedInAt) / 60_000 : 0), 0),
+    minutes: people.reduce((n, p) => n + (p.checkedInAt && p.checkedOutAt ? Math.max(0, +p.checkedOutAt - +p.checkedInAt - p.awayMs) / 60_000 : 0), 0),
     // Outsiders see how many are going, not who.
     people: canSeeExact ? people : [],
-    requests: isHost && canJoin(phase) ? all.filter((p) => p.status === "pending") : [],
+    requests: isHost && (canJoin(phase) || phase === "wrapup") ? all.filter((p) => p.status === "pending") : [],
     photos: phase === "done" || canSeeExact ? pics : [],
     myMinutes: mine?.checkedInAt ? minutesOf(mine) : null,
     /** People whose presence is proven and who stayed long enough. Two are needed for a verified cleanup. */
@@ -563,20 +643,26 @@ export type CleanupView = NonNullable<Awaited<ReturnType<typeof getCleanup>>>;
 export async function attendance(db: DB, me: Actor, id: string, now = new Date()) {
   const [c] = await db.select().from(cleanups).where(and(eq(cleanups.id, id), eq(cleanups.hostId, me.id), isNull(cleanups.hiddenAt)));
   if (!c || me.suspendedAt || !c.startedAt) return null;
-  const rows = await db.select({ name: user.name, crew: crews.name, p: participants }).from(participants).innerJoin(user, eq(user.id, participants.userId))
+  const rows = await db.select({ name: user.name, no: user.memberNo, crew: crews.name, p: participants }).from(participants).innerJoin(user, eq(user.id, participants.userId))
     .leftJoin(crewMembers, eq(crewMembers.userId, user.id)).leftJoin(crews, eq(crews.id, crewMembers.crewId))
     .where(and(eq(participants.cleanupId, id), inArray(participants.status, IN_GROUP))).orderBy(asc(user.name));
   const extra = await db.select().from(guests).where(eq(guests.cleanupId, id)).orderBy(asc(guests.name));
+  const minutes = (from: Date, to: Date | null, away = 0) => Math.max(0, Math.floor((Math.min(+(to ?? now), +c.endsAt) - +from - away) / 60_000));
+  const end = c.completedAt && c.completedAt < c.endsAt ? c.completedAt : c.endsAt;
   return {
-    title: c.title,
+    title: c.title, place: `${c.meetingPoint}, ${c.area}`, startsAt: c.startsAt,
     rows: [
-      ...rows.map(({ name, crew, p }) => {
-        const out = p.checkedInAt && (p.checkedOutAt ?? (now > c.endsAt ? c.endsAt : null));
-        return { name, crew: crew ?? "", came: !!p.checkedInAt, in: p.checkedInAt, out,
-          minutes: p.checkedInAt ? Math.max(0, Math.floor((Math.min(+(out ?? now), +c.endsAt) - +p.checkedInAt) / 60_000)) : null,
-          how: !p.checkedInAt ? "" : p.userId === c.hostId ? "Host" : p.checkinMethod === "code" ? "Code" : "Marked by host" };
+      ...rows.map(({ name, no, crew, p }) => {
+        const after = p.checkinMethod === "after";
+        const from = after ? null : p.checkedInAt, out = from && (p.checkedOutAt ?? (now > c.endsAt ? c.endsAt : null));
+        // Numbers only reach the host for people who came, not for everyone who signed up.
+        return { name, no: p.checkedInAt ? no ?? "" : "", crew: crew ?? "", came: !!p.checkedInAt, in: from, out, minutes: from ? minutes(from, out, p.awayMs) : null,
+          how: !p.checkedInAt ? "" : p.userId === c.hostId ? "Host" : after ? "Added by host afterwards" : p.checkinMethod === "code" ? "Code" : "Marked by host" };
       }),
-      ...extra.map((g) => ({ name: g.name, crew: "", came: true, in: null, out: null, minutes: null, how: "No account, added by host" })),
+      ...extra.map((g) => {
+        const from = g.addedAt < end ? g.addedAt : null, out = from && now > end ? end : null;
+        return { name: g.name, no: "", crew: "", came: true, in: from, out, minutes: from ? minutes(from, out) : null, how: from ? "No account, added by host" : "No account, added by host afterwards" };
+      }),
     ],
   };
 }

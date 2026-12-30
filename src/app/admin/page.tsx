@@ -18,8 +18,8 @@ export default async function Admin() {
   const open = all.filter((r) => r.status === "open"), closed = all.filter((r) => r.status !== "open");
   return (
     <>
-    <PageHead title="Moderation" width="max-w-3xl" />
-    <div className="mx-auto max-w-3xl px-4 py-6">
+    <PageHead title="Moderation" />
+    <div className="mx-auto max-w-2xl px-4 py-6">
       {open.length === 0 && <p className="card p-5">No open reports.</p>}
       <ul className="space-y-4">{open.map((r) => (
         <li key={r.id} className="card p-5">

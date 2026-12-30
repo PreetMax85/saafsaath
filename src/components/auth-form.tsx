@@ -2,12 +2,13 @@
 
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
+import { PageHead } from "./page-head";
 import { ErrorText } from "./ui";
 import { authClient } from "@/lib/auth-client";
 
 /** Library messages can name internal fields, as in "[body.email] Invalid email address". */
 const plain = (m = "") => /email/i.test(m) && /invalid/i.test(m) && !/password/i.test(m) ? "Check your email address. It doesn't look right."
-  : /too many/i.test(m) ? "Too many tries in a short time. Wait a minute and try again." : m.replace(/^\[[^\]]*\]\s*/, "") || "That didn't work. Please try again.";
+  : /too many requests/i.test(m) ? "Too many tries in a short time. Wait a minute and try again." : m.replace(/^\[[^\]]*\]\s*/, "") || "That didn't work. Please try again.";
 
 export function AuthForm({ next, google, demo, create }: { create: boolean; next: string; google: boolean; demo: { email: string; label: string }[] }) {
   const router = useRouter();
@@ -28,9 +29,9 @@ export function AuthForm({ next, google, demo, create }: { create: boolean; next
     go(() => mode === "in" ? authClient.signIn.email({ email, password }) : authClient.signUp.email({ email, password, name: String(d.get("name")).trim() }));
   };
   return (
-    <div className="space-y-5">
-      <h1>{mode === "in" ? "Log in" : "Create your account"}</h1>
-      {mode === "in" && next !== "/" && <p>Log in or create an account to continue.</p>}
+    <>
+    <PageHead title={mode === "in" ? "Log in" : "Create your account"}>{next !== "/" && (mode === "in" ? "Log in or create an account to continue." : "It's free, and takes a minute.")}</PageHead>
+    <div className="mx-auto max-w-2xl px-4 py-6"><div className="max-w-md space-y-5">
       {google && <button type="button" className="btn w-full" disabled={busy} onClick={() => go(() => authClient.signIn.social({ provider: "google", callbackURL: next }))}>Continue with Google</button>}
       <form onSubmit={submit} className="space-y-4">
         {mode === "up" && <label className="block"><span className="label">Your name</span><input className="field" name="name" autoComplete="name" required minLength={2} maxLength={60} /><span className="hint">People you clean with will see this.</span></label>}
@@ -47,6 +48,7 @@ export function AuthForm({ next, google, demo, create }: { create: boolean; next
           <div className="flex flex-wrap gap-2">{demo.map((d) => <button key={d.email} type="button" className="btn btn-sm" disabled={busy} onClick={() => go(() => authClient.signIn.email({ email: d.email, password: "demo-password" }))}>{d.label}</button>)}</div>
         </div>
       )}
-    </div>
+    </div></div>
+    </>
   );
 }

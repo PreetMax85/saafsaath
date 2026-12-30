@@ -1,3 +1,5 @@
+import { safeNext } from "@/lib/format";
+import { underLimit } from "@/server/core";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { DB } from "@/db";
@@ -57,8 +59,8 @@ describe("location privacy", () => {
 describe("joining", () => {
   it("never goes over capacity, even when people join at once", async () => {
     const id = await S.createCleanup(db, host, "live", { ...live, capacity: 2 }, T0);
-    const r = await Promise.allSettled([asha, ravi].map((p) => S.joinCleanup(db, p, id, [], T0)));
-    expect(r.filter((x) => x.status === "fulfilled")).toHaveLength(1);
+    const r = await Promise.all([asha, ravi].map((p) => S.joinCleanup(db, p, id, [], T0)));
+    expect(r.sort()).toEqual(["joined", "pending"]);
   });
   it("requires safety rules and an active account", async () => {
     const id = await S.createCleanup(db, host, "live", live, T0);
@@ -400,7 +402,7 @@ describe("round 1 host findings", () => {
     expect(res.verified).toBe(false);
     expect((await S.getCleanup(db, null, id, plus(31)))!.going).toBe(2);
     const list = (await S.attendance(db, host, id, plus(31)))!.rows;
-    expect(list.map((r) => [r.name, r.came, r.minutes])).toEqual([["Asha", false, null], ["Host", true, 30], ["Guest Kumar 42", true, null]]);
+    expect(list.map((r) => [r.name, r.came, r.minutes])).toEqual([["Asha", false, null], ["Host", true, 30], ["Guest Kumar 42", true, 25]]);
     await C.deleteAccount(db, host);
     expect((await S.getCleanup(db, null, id, plus(32)))!.going).toBe(2);
   });
@@ -408,8 +410,8 @@ describe("round 1 host findings", () => {
     const id = await S.createCleanup(db, host, "drive", { ...drive, capacity: 2, needsApproval: true }, T0);
     await S.joinCleanup(db, ravi, id, [], T0);
     await S.joinCleanup(db, asha, id, [], plus(1));
-    await expect(S.acceptAll(db, asha, id, plus(2))).rejects.toThrow("Only the host");
-    expect(await S.acceptAll(db, host, id, plus(2))).toBe(1);
+    await expect(S.acceptAll(db, asha, id, [ravi.id, asha.id], plus(2))).rejects.toThrow("Only the host");
+    expect(await S.acceptAll(db, host, id, [asha.id, ravi.id], plus(2))).toBe(1);
     expect((await S.getCleanup(db, ravi, id, plus(2)))!.myStatus).toBe("joined");
     expect((await S.getCleanup(db, asha, id, plus(2)))!.myStatus).toBe("pending");
   });
@@ -417,5 +419,165 @@ describe("round 1 host findings", () => {
     const id = await S.createCleanup(db, host, "drive", drive, T0);
     await S.startCleanup(db, host, id, plus(3 * day + 40));
     expect(+(await S.getCleanup(db, host, id, plus(3 * day + 41)))!.endsAt).toBe(+plus(3 * day + 160));
+  });
+});
+
+describe("round 2 security findings", () => {
+  const news = async (p: Actor) => (await C.listNotifications(db, p)).map((n) => n.body).join("\n");
+  const running = async (...who: Actor[]) => {
+    const id = await S.createCleanup(db, host, "live", live, T0);
+    for (const p of who) { await S.joinCleanup(db, p, id, [], T0); await S.checkIn(db, p, id, await codeOf(id), T0); }
+    return id;
+  };
+  it("keeps a blocked person out for good, even after they tapped leave", async () => {
+    const id = await running(asha);
+    await S.checkOut(db, asha, id, plus(5));
+    await C.blockUser(db, host, asha.id);
+    await expect(S.comeBack(db, asha, id, plus(6))).rejects.toThrow();
+    await expect(S.postMessage(db, asha, id, "see you at the gate", plus(6))).rejects.toThrow("Only people in");
+  });
+  it("can't be used to keep messaging someone who blocked or left", async () => {
+    const id = await S.createCleanup(db, host, "drive", { ...live, startsAt: plus(2000).toISOString(), needsApproval: true }, T0);
+    await S.joinCleanup(db, asha, id, [], T0); await S.joinCleanup(db, ravi, id, [], T0);
+    await S.leaveCleanup(db, asha, id);
+    await expect(S.removePerson(db, host, id, asha.id)).rejects.toThrow("isn't in");
+    await S.removePerson(db, host, id, ravi.id);
+    await expect(S.removePerson(db, host, id, ravi.id)).rejects.toThrow("isn't in");
+  });
+  it("keeps one unread update however often a drive is edited", async () => {
+    const id = await S.createCleanup(db, host, "drive", { ...live, startsAt: plus(2000).toISOString() }, T0);
+    await S.joinCleanup(db, asha, id, [], T0);
+    for (const m of ["Gate one", "Gate two", "Gate three"]) await S.editCleanup(db, host, id, { title: live.title, meetingPoint: m, capacity: 5 }, T0);
+    expect((await news(asha)).match(/has changed:/g)).toHaveLength(1);
+  });
+  it("only accepts the people the host was shown", async () => {
+    const id = await S.createCleanup(db, host, "live", { ...live, needsApproval: true }, T0);
+    await S.joinCleanup(db, asha, id, [], T0); await S.joinCleanup(db, ravi, id, [], T0);
+    expect(await S.acceptAll(db, host, id, [asha.id], T0)).toBe(1);
+    expect((await S.getCleanup(db, ravi, id, T0))!.exact).toBeNull();
+  });
+  it("doesn't count the gap when a cleanup is reopened", async () => {
+    const id = await S.createCleanup(db, host, "live", live, T0);
+    await S.joinCleanup(db, asha, id, [], T0);
+    await S.checkIn(db, asha, id, await codeOf(id), plus(59));
+    await C.addPhoto(db, host, { cleanupId: id, kind: "before" }, await jpeg("gap-a"), plus(1)); await C.addPhoto(db, host, { cleanupId: id, kind: "after" }, await jpeg("gap-bb"), plus(1));
+    await S.addTime(db, host, id, plus(170));
+    expect((await S.getCleanup(db, asha, id, plus(170)))!.myStatus).toBe("left");
+    await S.comeBack(db, asha, id, plus(170));
+    expect((await S.finishCleanup(db, host, id, finish, plus(171))).verified).toBe(false);
+    expect((await S.getCleanup(db, host, id, plus(172)))!.award?.minutes).toBe(61);
+    expect((await S.attendance(db, host, id, plus(172)))!.rows.find((r) => r.name === "Asha")).toMatchObject({ in: plus(59), minutes: 2 });
+  });
+  it("limits bags claimed for made-up guests, and lets their names go afterwards", async () => {
+    const id = await running();
+    for (let i = 0; i < 30; i++) await S.addGuest(db, host, id, `Name ${i}`, plus(1));
+    await expect(S.finishCleanup(db, host, id, { ...finish, bags: 51 }, plus(20))).rejects.toThrow("most you can log is 50");
+    await S.finishCleanup(db, host, id, { ...finish, bags: 50 }, plus(20));
+    const [g] = (await S.getCleanup(db, host, id, plus(21)))!.guests;
+    await S.removeGuest(db, host, id, g.id);
+    const after = (await S.getCleanup(db, host, id, plus(21)))!;
+    expect(after.guests.map((x) => x.name)).not.toContain(g.name);
+    expect(after.going).toBe(31);
+  });
+  it("takes a deleted person's name out of other people's updates", async () => {
+    await running(asha);
+    expect(await news(host)).toContain("Asha joined");
+    await C.deleteAccount(db, asha);
+    expect(await news(host)).not.toContain("Asha");
+  });
+  it("only sends people to pages on this site", () => {
+    for (const bad of ["/\t/evil.com", "/\n/evil.com", "//evil.com", "/\\evil.com", "/a\\b", "https://evil.com", null]) expect(safeNext(bad)).toBe("/");
+    expect(safeNext("/c/abc?x=1#chat")).toBe("/c/abc?x=1#chat");
+  });
+  it("stops guessing at one account without locking the rest", async () => {
+    for (let i = 0; i < 10; i++) expect(await underLimit(db, "a", 1e12)).toBe(true);
+    expect(await underLimit(db, "a", 1e12)).toBe(false);
+    expect(await underLimit(db, "b", 1e12)).toBe(true);
+    expect(await underLimit(db, "a", 1e12 + 301_000)).toBe(true);
+  });
+});
+
+describe("round 2 host and volunteer findings", () => {
+  const day = 24 * 60;
+  const news = async (p: Actor) => (await C.listNotifications(db, p)).map((n) => n.body).join("\n");
+  const drive = { ...live, startsAt: plus(day).toISOString(), minutes: 120, capacity: 2 };
+
+  it("can still be finished days later, or recorded if nobody pressed Start", async () => {
+    const id = await S.createCleanup(db, host, "drive", drive, T0);
+    await S.joinCleanup(db, asha, id, [], T0);
+    const monday = plus(day * 3);
+    expect((await S.getCleanup(db, host, id, monday))!.canRecord).toBe(true);
+    expect((await S.getCleanup(db, asha, id, monday))!.canRecord).toBe(false);
+    await expect(S.recordMissed(db, asha, id, monday)).rejects.toThrow("Only the host");
+    await S.recordMissed(db, host, id, monday);
+    await S.markHere(db, host, id, asha.id, monday);
+    expect((await S.finishCleanup(db, host, id, finish, monday)).verified).toBe(false);
+    const rows = (await S.attendance(db, host, id, monday))!.rows;
+    // No made-up times in a record a college relies on.
+    expect(rows.find((r) => r.name === "Asha")).toMatchObject({ came: true, in: null, out: null, minutes: null });
+    expect((await S.getCleanup(db, asha, id, monday))!.award?.minutes).toBe(15);
+    const late = await S.createCleanup(db, host, "drive", { ...drive, startsAt: plus(day * 4).toISOString() }, monday);
+    await expect(S.recordMissed(db, host, late, plus(day * 12))).rejects.toThrow("any more");
+  });
+  it("lets the host undo a wrong tap, but not someone's own check-in", async () => {
+    const id = await S.createCleanup(db, host, "live", live, T0);
+    for (const p of [asha, ravi]) await S.joinCleanup(db, p, id, [], T0);
+    await S.markHere(db, host, id, asha.id, plus(1));
+    await S.checkIn(db, ravi, id, await codeOf(id), plus(1));
+    await S.undoHere(db, host, id, asha.id, plus(2));
+    expect((await S.getCleanup(db, asha, id, plus(2)))!.myStatus).toBe("joined");
+    await expect(S.undoHere(db, host, id, ravi.id, plus(2))).rejects.toThrow("marked yourself");
+    await expect(S.undoHere(db, asha, id, ravi.id, plus(2))).rejects.toThrow("Only the host");
+    // After finishing, the list can still be corrected, without handing out points.
+    await S.finishCleanup(db, host, id, finish, plus(30));
+    await S.markHere(db, host, id, asha.id, plus(day));
+    expect((await S.attendance(db, host, id, plus(day)))!.rows.find((r) => r.name === "Asha")!.came).toBe(true);
+    expect((await S.getCleanup(db, asha, id, plus(day)))!.award).toBeNull();
+    await S.undoHere(db, host, id, asha.id, plus(day));
+    await expect(S.markHere(db, host, id, asha.id, plus(day * 9))).rejects.toThrow("too late");
+  });
+  it("keeps a waiting list and fills places in order", async () => {
+    const id = await S.createCleanup(db, host, "drive", drive, T0);
+    const late = await person(db, "Late");
+    expect(await S.joinCleanup(db, asha, id, [], T0)).toBe("joined");
+    expect(await S.joinCleanup(db, ravi, id, [], plus(1))).toBe("pending");
+    expect(await S.joinCleanup(db, late, id, [], plus(2))).toBe("pending");
+    expect((await S.getCleanup(db, ravi, id, plus(2)))!.exact).toBeNull();
+    await S.leaveCleanup(db, asha, id, plus(3));
+    expect((await S.getCleanup(db, ravi, id, plus(3)))!.myStatus).toBe("joined");
+    expect((await S.getCleanup(db, late, id, plus(3)))!.myStatus).toBe("pending");
+    expect(await news(ravi)).toContain("A place came up");
+    await S.editCleanup(db, host, id, { title: live.title, meetingPoint: live.meetingPoint, capacity: 3 }, plus(4));
+    expect((await S.getCleanup(db, late, id, plus(4)))!.myStatus).toBe("joined");
+  });
+  it("keeps deciding with the host when they approve people, and Just me stays private", async () => {
+    const id = await S.createCleanup(db, host, "drive", { ...drive, needsApproval: true, capacity: 5 }, T0);
+    await S.joinCleanup(db, asha, id, [], T0); await S.joinCleanup(db, ravi, id, [], T0);
+    await S.leaveCleanup(db, asha, id, plus(1));
+    expect((await S.getCleanup(db, ravi, id, plus(1)))!.myStatus).toBe("pending");
+    const [card] = await S.listOpen(db, host, plus(1));
+    expect([card.waiting, card.asked]).toEqual([1, false]);
+    const [theirs] = await S.listOpen(db, ravi, plus(1));
+    expect([theirs.waiting, theirs.asked]).toEqual([0, true]);
+    const solo = await S.createCleanup(db, host, "live", { ...live, capacity: 1 }, T0);
+    await expect(S.joinCleanup(db, asha, solo, [], T0)).rejects.toThrow("full");
+  });
+  it("never ends a late drive by shortening it, and names the day in full", async () => {
+    const id = await S.createCleanup(db, host, "drive", drive, T0);
+    await S.joinCleanup(db, asha, id, [], T0);
+    const details = { title: live.title, meetingPoint: live.meetingPoint, capacity: 2 };
+    await expect(S.editCleanup(db, host, id, { ...details, minutes: 30 }, plus(day + 40))).rejects.toThrow("before now");
+    await S.editCleanup(db, host, id, { ...details, minutes: 180 }, T0);
+    expect(await news(asha)).toContain("Mon, 21 Dec");
+  });
+  it("gives roll numbers to the host only, and only for people who came", async () => {
+    await C.updateProfile(db, asha, { name: "Asha", homeArea: null, memberNo: "ROLL-7788" });
+    const id = await S.createCleanup(db, host, "live", live, T0);
+    for (const p of [asha, ravi]) await S.joinCleanup(db, p, id, [], T0);
+    const no = async () => (await S.attendance(db, host, id, plus(3)))!.rows.find((r) => r.name === "Asha")!.no;
+    expect(await no()).toBe("");
+    await S.checkIn(db, asha, id, await codeOf(id), plus(2));
+    expect(await no()).toBe("ROLL-7788");
+    expect(JSON.stringify([await S.getCleanup(db, ravi, id, plus(3)), await S.getCleanup(db, host, id, plus(3)), await C.getProfile(db, ravi, asha.id)])).not.toContain("7788");
   });
 });

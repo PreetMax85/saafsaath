@@ -17,7 +17,7 @@ The people and cleanups in these pictures are demo data.
 - **Live cleanups and planned drives.** A live one starts now and lasts up to two hours. A drive can be planned up to six months ahead.
 - **Checking in.** The host's phone shows a code, and people type it in when they arrive. The host can also mark people as here, or add someone who has no account.
 - **Points and rankings** for people and crews, worked out from time spent, bags and photos. Only verified cleanups count for rankings: two people checked in by code (or hosting) for at least 15 minutes, with a before and an after photo.
-- **For hosts:** approve people, change the details, add time, group chat, and an attendance list to download.
+- **For hosts:** approve people, change the details, add time, group chat, a waiting list when it's full, and an attendance list to download. A drive can be finished, or its list corrected, for a week afterwards.
 - **Dirty spots.** Anyone with an account can report one, and hazardous spots are kept away from volunteers.
 - **Hotspots.** Places cleaned again and again, with a file to download for the municipality.
 - **Moderation:** reports, blocking, suspensions and hidden content.
@@ -33,6 +33,7 @@ The people and cleanups in these pictures are demo data.
 
 - Updates only appear inside the app. There is no email or push yet, and so no password reset or email verification.
 - A check-in code stays the same for the whole cleanup, so friends could pass it on.
+- Without a connection, moving between pages fails. Forms and buttons say so and keep what was typed.
 - Photos aren't checked for what they show.
 
 ## Run it

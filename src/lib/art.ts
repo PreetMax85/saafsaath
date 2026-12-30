@@ -51,7 +51,7 @@ function person(x: number, y: number, o: { shirt: string; legs: string; skin: st
 const LONG = "M38 8Q32-6 18-2 6 2 10 22q-2 14-8 20 14 2 16-14 0-14 4-20 8 4 16 0z", SHORT = "M40 10Q36-5 22-3 8 0 12 20l5-2q0-8 6-11 9 4 17 3z";
 
 const kerb = Array.from({ length: 24 }, (_, i) => `<path d="M${-525 + i * 60} 268h30v12h-30z" fill="#d92d20"/>`).join("");
-const backdrop = `<circle cx="318" cy="66" r="44" fill="#fff" opacity=".55"/>
+const backdrop = `<circle cx="318" cy="86" r="44" fill="#fff" opacity=".55"/>
 <path d="M-525 190q90-70 190-20 90-70 180-10 80-40 155 10 60-54 120-22 60-60 140-10 70-30 130 14 90-60 190-6 80-50 160 0 100-40 175 24v100H-525z" fill="#f7a400"/>
 ${house(-510, 130, 130, "#1aa38c", "#0c6f5e", "#0c4d42")}${shop(-510, 128, "#d92d20", "#0c4d42")}${tree(-370, 0.8)}
 ${house(-268, 112, 190, "#fff", "#c9d8ee", "#0b4aa8", 2)}${house(-150, 142, 140, "#ff9b7d", "#c94a2c", "#7a2412")}${shop(-144, 128, "#0c7a4b", "#5c1608")}
@@ -76,3 +76,6 @@ export function streetPhoto(seed: number, littered: boolean) {
 }
 
 export const DEMO_FACES: Record<string, string> = { asha: "f3", rohan: "f2", mod: "f8", meera: "f5", kabir: "f4", isha: "f6", dev: "f7", tara: "f1" };
+
+/** The two people and a slice of street, for share pictures. */
+export const SHARE_ART = POSTER.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" width="500" height="590" ').replace(/viewBox="[^"]*"/, 'viewBox="82 66 241 284"');

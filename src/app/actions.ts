@@ -37,7 +37,9 @@ export const checkOut = async (id: string) => act((db, me) => S.checkOut(db, me,
 export const comeBack = async (id: string) => act((db, me) => S.comeBack(db, me, String(id)));
 export const editCleanup = async (id: string, input: unknown) => act((db, me) => S.editCleanup(db, me, String(id), input));
 export const addTime = async (id: string) => act((db, me) => S.addTime(db, me, String(id)));
-export const acceptAll = async (id: string) => act((db, me) => S.acceptAll(db, me, String(id)));
+export const acceptAll = async (id: string, shown: unknown) => act((db, me) => S.acceptAll(db, me, String(id), shown));
+export const undoHere = async (id: string, userId: string) => act((db, me) => S.undoHere(db, me, String(id), String(userId)));
+export const recordMissed = async (id: string) => act((db, me) => S.recordMissed(db, me, String(id)));
 export const addGuest = async (id: string, name: unknown) => act((db, me) => S.addGuest(db, me, String(id), name));
 export const removeGuest = async (id: string, guestId: string) => act((db, me) => S.removeGuest(db, me, String(id), String(guestId)));
 export const finishCleanup = async (id: string, input: unknown) => act((db, me) => S.finishCleanup(db, me, String(id), input));
@@ -56,6 +58,11 @@ export const createCrew = async (input: unknown) => act((db, me) => C.createCrew
 export const setCrew = async (id: string | null) => act((db, me) => C.setCrew(db, me, id ? String(id) : null));
 export const updateProfile = async (input: unknown) => act((db, me) => C.updateProfile(db, me, input));
 export const acceptSafety = async (adult: boolean, rules: boolean) => act((db, me) => C.acceptSafety(db, me, adult === true, rules === true));
+/** For someone who came to join: agreeing to the rules and joining is one step. If they can't be let in, the cleanup's page says why. */
+export const acceptAndJoin = async (adult: boolean, rules: boolean, id: string) => act(async (db, me) => {
+  await C.acceptSafety(db, me, adult === true, rules === true);
+  await S.joinCleanup(db, { ...me, safetyAcceptedAt: new Date() }, String(id), []).catch((e) => { if (!(e instanceof UserError)) throw e; });
+});
 export const deleteAccount = async () => act((db, me) => C.deleteAccount(db, me));
 export const markRead = async () => act(async (db, me) => { await C.markRead(db, me); });
 export const fileReport = async (input: unknown) => act((db, me) => C.fileReport(db, me, input));

@@ -17,7 +17,9 @@ export default async function Ranks({ searchParams }: PageProps<"/ranks">) {
   const board = boards.find(([b]) => b === q.by)?.[0] ?? "people";
   const all = q.time === "all";
   const me = await getViewer();
-  const rows = await leaderboard(await getDb(), board, all ? null : monthStart());
+  const found = await leaderboard(await getDb(), board, all ? null : monthStart());
+  // Logged-out visitors get first names only, like everywhere else.
+  const rows = me || board !== "people" ? found : found.map((r) => ({ ...r, name: r.name.split(" ")[0] }));
   const href = (b: Board, t: boolean) => `/ranks?by=${b}${t ? "&time=all" : ""}`;
   return (
     <>
@@ -30,13 +32,13 @@ export default async function Ranks({ searchParams }: PageProps<"/ranks">) {
       </div>
       {rows.length === 0 ? <div className="card p-6"><h2>{all ? "No verified cleanups yet" : "This month is wide open"}</h2><p className="mb-4 mt-1">Clean with one other person and you&apos;re on the board.</p><Link className="btn btn-go" href="/">Find a cleanup</Link></div> : (
         <ol className="card divide-y divide-line">
-          {rows.map((r) => {
+          {rows.map((r, i) => {
             const rank = rows.findIndex((x) => x.points === r.points) + 1;
             return (
-              <li key={r.id} className={`flex items-center gap-3 px-3 py-3 ${r.id === me?.id ? "bg-vis-soft" : ""}`}>
+              <li key={me ? r.id : i} className={`flex items-center gap-3 px-3 py-3 ${r.id === me?.id ? "bg-vis-soft" : ""}`}>
                 <span className={`num grid size-10 shrink-0 place-items-center rounded-full pt-1 text-xl ${rank <= 3 ? "bg-vis" : "text-mute"}`}>{rank}</span>
                 {board === "people" && <Avatar name={r.name} face={r.face} />}
-                <span className="min-w-0 flex-1">{board === "people" ? <Link href={`/u/${r.id}`} className="font-semibold hover:underline">{r.name}</Link> : <span className="font-semibold">{r.name}</span>}<span className="hint block">{plural(r.cleanups, "cleanup")}{board !== "people" && `, ${plural(r.people, "person", "people")}`}</span></span>
+                <span className="min-w-0 flex-1">{board === "people" ? me ? <Link href={`/u/${r.id}`} className="font-semibold hover:underline">{r.name}</Link> : <span className="font-semibold">{r.name}</span> : <span className="font-semibold">{r.name}</span>}<span className="hint block">{plural(r.cleanups, "cleanup")}{board !== "people" && `, ${plural(r.people, "person", "people")}`}</span></span>
                 <span className="num text-2xl">{r.points.toLocaleString("en-IN")}</span>
                 {board === "crews" && me && <ReportButton compact type="crew" id={r.id} />}
               </li>);

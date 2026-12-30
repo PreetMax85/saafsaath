@@ -118,7 +118,7 @@ export function AutoRefresh({ seconds }: { seconds: number }) {
   return null;
 }
 
-export function ReportButton({ type, id, ownerId, ownerName, compact }: { type: "cleanup" | "user" | "message" | "spot" | "crew"; id: string; ownerId?: string; ownerName?: string; compact?: boolean }) {
+export function ReportButton({ type, id, ownerId, ownerName, compact, label = "Report" }: { label?: string; type: "cleanup" | "user" | "message" | "spot" | "crew"; id: string; ownerId?: string; ownerName?: string; compact?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const router = useRouter();
   const { pending, error, run } = useAct();
@@ -127,7 +127,7 @@ export function ReportButton({ type, id, ownerId, ownerName, compact }: { type: 
   const [sent, setSent] = useState(false);
   return (
     <>
-      <button type="button" className={compact ? "p-2 text-mute hover:text-bad" : "btn btn-sm"} aria-label={compact ? "Report" : undefined} onClick={() => dialog.current?.showModal()}><Flag size={16} aria-hidden /> {!compact && "Report"}</button>
+      <button type="button" className={compact ? "p-2 text-mute hover:text-bad" : "btn btn-sm"} aria-label={compact ? "Report" : undefined} onClick={() => dialog.current?.showModal()}><Flag size={16} aria-hidden /> {!compact && label}</button>
       <dialog ref={dialog} className="m-auto w-[min(92vw,460px)] rounded-2xl p-5 text-left text-ink backdrop:bg-black/50" aria-label="Report a problem">
         {sent ? (
           <div className="space-y-3">

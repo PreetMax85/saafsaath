@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Send } from "lucide-react";
 import { addGuest, cancelCleanup, checkIn, finishCleanup, joinCleanup, postMessage } from "@/app/actions";
@@ -9,14 +9,15 @@ import { RULES, shoutoutLimit } from "@/domain/points";
 import { fmtTime } from "@/lib/format";
 import { Chips, ErrorText, Radios, ReportButton, useAct } from "./ui";
 
-export function JoinForm({ id, needed, approval }: { id: string; needed: Gear[]; approval: boolean }) {
+export function JoinForm({ id, needed, approval, full }: { id: string; needed: Gear[]; approval: boolean; full: boolean }) {
   const [bringing, setBringing] = useState<Gear[]>([]);
   const { pending, error, run } = useAct();
   return (
     <div className="card space-y-4 p-5">
+      {full && <div><h2>This cleanup is full</h2><p className="mt-1">You can wait for a place. {approval ? "The host picks who gets it." : "If one comes up, you're in, and you'll get an update here."}</p></div>}
       <Chips legend="Can you bring anything?" hint={needed.length ? `The host could use ${needed.map((g) => GEAR[g].toLowerCase()).join(", ")}.` : "It's fine to come with just yourself."} options={GEAR} value={bringing} onChange={setBringing} />
-      <button type="button" className="btn btn-go w-full text-lg" disabled={pending} onClick={() => run(() => joinCleanup(id, bringing))}>{pending ? "Joining…" : approval ? "Ask to join" : "Join this cleanup"}</button>
-      <p className="hint">{approval ? "You'll see the exact meeting point once the host says yes." : "You'll see the exact meeting point as soon as you join."}</p>
+      <button type="button" className="btn btn-go w-full text-lg" disabled={pending} onClick={() => run(() => joinCleanup(id, bringing))}>{pending ? "Joining…" : full ? "Join the waiting list" : approval ? "Ask to join" : "Join this cleanup"}</button>
+      {!full && <p className="hint">{approval ? "You'll see the exact meeting point once the host says yes." : "You'll see the exact meeting point as soon as you join."}</p>}
       <ErrorText>{error}</ErrorText>
     </div>
   );
@@ -36,7 +37,7 @@ export function CheckInForm({ id }: { id: string }) {
   );
 }
 
-export function FinishForm({ id, people, photoKinds, stayed }: { id: string; stayed: number; people: { userId: string; name: string; checkinMethod: string | null }[]; photoKinds: { before: boolean; after: boolean } }) {
+export function FinishForm({ id, people, photoKinds, stayed, unmarked, solo }: { solo: boolean; id: string; unmarked: number; stayed: number; people: { userId: string; name: string; checkinMethod: string | null }[]; photoKinds: { before: boolean; after: boolean } }) {
   const { pending, error, run, setError } = useAct();
   const [bags, setBags] = useState("");
   const [weight, setWeight] = useState("");
@@ -47,27 +48,28 @@ export function FinishForm({ id, people, photoKinds, stayed }: { id: string; sta
   const missing = [!photoKinds.before && "a before photo", !photoKinds.after && "an after photo", !people.some((p) => p.checkinMethod === "code") ? "someone else checked in with the code" : stayed < 2 && `two people staying ${RULES.minMinutes} minutes`].filter(Boolean);
   return (
     <div className="space-y-5">
-      {missing.length > 0 && <p className="rounded-xl bg-live-soft p-3">You can finish now, but it won&apos;t count towards rankings without {missing.join(" and ")}.</p>}
+      {!solo && missing.length > 0 && <p className="rounded-xl bg-live-soft p-3">You can finish now, but it won&apos;t count towards rankings without {missing.join(" and ")}.</p>}
       <div className="grid grid-cols-2 gap-3">
         <label><span className="label">Bags filled</span><input className="field" type="number" inputMode="numeric" min={0} max={1000} value={bags} onChange={(e) => setBags(e.target.value)} /></label>
         <label><span className="label">Weight in kg (optional)</span><input className="field" type="number" inputMode="decimal" min={0} step="0.5" value={weight} onChange={(e) => setWeight(e.target.value)} /></label>
       </div>
       <Radios name="disposal" legend="Where did the bags go?" options={DISPOSAL} value={disposal} onChange={setDisposal} />
       {people.length > 0 && (
-        <fieldset className="space-y-2">
-          <legend className="label">Shout-out ({limit} at most, 5 points each)</legend>
+        <details><summary className="link">Give a shout-out ({limit} at most, 5 points each)</summary><fieldset className="mt-2 space-y-2">
+          <legend className="sr-only">Shout-outs</legend>
           {people.map((p) => (
             <div key={p.userId}>
               <label className="flex min-h-11 items-center gap-3"><input type="checkbox" className="size-5 accent-ink" checked={p.userId in shout} disabled={!(p.userId in shout) && Object.keys(shout).length >= limit} onChange={(e) => setShout((s) => { const n = { ...s }; if (e.target.checked) n[p.userId] = ""; else delete n[p.userId]; return n; })} />{p.name}</label>
               {p.userId in shout && <input className="field" aria-label={`Why ${p.name}?`} placeholder="What did they do?" maxLength={120} value={shout[p.userId]} onChange={(e) => setShout((s) => ({ ...s, [p.userId]: e.target.value }))} />}
             </div>
           ))}
-        </fieldset>
+        </fieldset></details>
       )}
       <label className="block"><span className="label">How did it go? (optional, public)</span><textarea className="field" rows={2} maxLength={500} value={recap} onChange={(e) => setRecap(e.target.value)} /></label>
       <button type="button" className="btn btn-go w-full text-lg" disabled={pending} onClick={() => {
         if (bags === "") return setError("Enter how many bags you filled. Zero is fine.");
-        run(() => finishCleanup(id, { bags: Number(bags), weightKg: weight ? Number(weight) : null, disposal, recap, shoutouts: Object.entries(shout).map(([userId, reason]) => ({ userId, reason })) }));
+        if (unmarked && !confirm(`${unmarked === 1 ? "One person isn't" : `${unmarked} people aren't`} marked as here, so they won't get points. Finish anyway?`)) return;
+        run(() => finishCleanup(id, { bags: Number(bags), weightKg: weight ? Number(weight) : null, disposal, recap, shoutouts: Object.entries(shout).map(([userId, reason]) => ({ userId, reason })) }), () => window.scrollTo(0, 0));
       }}>{pending ? "Saving…" : "Finish cleanup"}</button>
       <ErrorText>{error}</ErrorText>
     </div>
@@ -106,11 +108,14 @@ export function CancelForm({ id }: { id: string }) {
 export function Chat({ id, meId, messages, open, done }: { id: string; done: boolean; meId: string; open: boolean; messages: { id: string; body: string; at: Date; userId: string; name: string }[] }) {
   const { pending, error, run } = useAct();
   const [body, setBody] = useState("");
+  const list = useRef<HTMLUListElement>(null);
+  // Like any chat: the newest message is the one in view.
+  useEffect(() => { list.current?.scrollTo(0, list.current.scrollHeight); }, [messages.length]);
   return (
     <section id="chat" aria-label="Group chat">
       <h2 className="mb-3">Group chat</h2>
       {messages.length === 0 && <p className="hint">No messages yet.{!done && " Say when you'll arrive."}</p>}
-      <ul className="max-h-96 space-y-2 overflow-y-auto">
+      <ul ref={list} className="max-h-96 space-y-2 overflow-y-auto">
         {messages.map((m) => (
           <li key={m.id} className={`flex ${m.userId === meId ? "justify-end" : ""}`}>
             <div className={`max-w-[85%] rounded-xl px-3 py-2 ${m.userId === meId ? "bg-vis-soft" : "card"}`}>

@@ -20,8 +20,8 @@ export default async function New({ searchParams }: PageProps<"/new">) {
   const spot = spotId ? await getSpot(await getDb(), me, spotId) : null;
   return (
     <>
-    <PageHead title="Start a cleanup" width="max-w-xl">Just found a mess? <Link className="font-bold underline underline-offset-4" href="/spots/new">Report the spot</Link> instead.</PageHead>
-    <div className="mx-auto max-w-xl px-4 py-6">
+    <PageHead title="Start a cleanup">Just found a mess? <Link className="font-bold underline underline-offset-4" href="/spots/new">Report the spot</Link> instead.</PageHead>
+    <div className="mx-auto max-w-2xl px-4 py-6">
       <NewForm today={todayInIndia()} spot={spot && !spot.hazard && spot.status === "open" ? { id: spot.id, lat: spot.lat, lng: spot.lng, place: spot.place } : null} initialKind={kind} />
     </div>
     </>

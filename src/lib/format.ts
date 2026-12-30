@@ -19,8 +19,8 @@ export function fmtDuration(min: number) {
   return h ? (m ? `${h} hr ${m} min` : `${h} hr`) : `${m} min`;
 }
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-IN")} ${n === 1 ? one : many}`;
-/** Only same-site paths are allowed as a redirect target. */
-export const safeNext = (n: unknown) => typeof n === "string" && /^\/(?![/\\])/.test(n) ? n : "/";
+/** Only same-site paths are allowed as a redirect target. Browsers drop tabs and line breaks, so "/<tab>/x" would leave the site. */
+export const safeNext = (n: unknown) => typeof n === "string" && /^\/(?![/\\])[^\s\\]*$/.test(n) ? n : "/";
 /** Date and time in India, in the form date and time inputs take. */
 export const inputsInIndia = (d: Date) => { const x = new Date(+d + 5.5 * 36e5).toISOString(); return { day: x.slice(0, 10), time: x.slice(11, 16) }; };
 /** YYYY-MM-DD in India, for date inputs. */

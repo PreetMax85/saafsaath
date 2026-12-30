@@ -28,7 +28,7 @@ const run = Date.now().toString(36);
   const agree = async (p) => {
     await p.getByLabel("I'm 18 or older").check();
     await p.getByLabel("I'll follow these rules").check();
-    await p.getByRole("button", { name: "Agree and continue" }).click();
+    await p.getByRole("button", { name: /^Agree and/ }).click();
   };
   // A freshly drawn picture each time, as a phone camera would give.
   const picture = async (p, seed) => Buffer.from((await p.evaluate((s) => {
@@ -66,9 +66,8 @@ const run = Date.now().toString(36);
   await guest.goto(url);
   await guest.getByRole("link", { name: "Join this cleanup" }).click();
   await signUp(guest, "Guestia");
-  await guest.getByRole("link", { name: "Read the safety rules and join" }).click();
+  // Agreeing sends the request too, so joining is one straight line.
   await agree(guest);
-  await guest.getByRole("button", { name: "Ask to join" }).click();
   await guest.getByText("Waiting for Hostia").waitFor();
   assert(!(await guest.content()).includes("Secret blue gate"));
   await host.getByRole("button", { name: "Accept" }).click({ timeout: 20_000 });

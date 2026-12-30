@@ -59,6 +59,6 @@ describe("phases", () => {
     expect(phaseOf(c("open"), plus(61))).toBe("due");
     expect(phaseOf(c("open"), plus(181))).toBe("expired");
     expect(phaseOf(c("active"), plus(181))).toBe("wrapup");
-    expect(phaseOf(c("active"), plus(180 + 1441))).toBe("expired");
+    expect(phaseOf(c("active"), plus(180 + 7 * 1440 + 1))).toBe("expired");
   });
 });

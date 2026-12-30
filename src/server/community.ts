@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import sharp from "sharp";
-import { and, count, countDistinct, desc, eq, gt, gte, inArray, isNull, sql, sum } from "drizzle-orm";
+import { and, count, countDistinct, desc, eq, gt, gte, inArray, isNull, or, sql, sum } from "drizzle-orm";
 import { z } from "zod";
 import type { DB } from "@/db";
 import {
@@ -143,8 +143,8 @@ export const listCrews = (db: DB) => db.select({ id: crews.id, name: crews.name,
 
 export async function updateProfile(db: DB, me: Actor, raw: unknown) {
   assertCanAct(me);
-  const input = parse(z.object({ name: z.string().trim().min(2, "Enter your name.").max(60), homeArea: z.enum(AREA_NAMES as [string, ...string[]]).nullable(), face: z.enum(Object.keys(FACES) as [string, ...string[]]).nullable().default(null) }), raw);
-  await db.update(user).set({ name: input.name, homeArea: input.homeArea, image: input.face }).where(eq(user.id, me.id));
+  const input = parse(z.object({ name: z.string().trim().min(2, "Enter your name.").max(60), homeArea: z.enum(AREA_NAMES as [string, ...string[]]).nullable(), memberNo: z.string().trim().max(40).nullish().transform((v) => v || null), face: z.enum(Object.keys(FACES) as [string, ...string[]]).nullable().default(null) }), raw);
+  await db.update(user).set({ name: input.name, homeArea: input.homeArea, image: input.face, memberNo: input.memberNo }).where(eq(user.id, me.id));
 }
 
 export async function acceptSafety(db: DB, me: Actor, adult: boolean, rules: boolean) {
@@ -261,13 +261,15 @@ export async function fileReport(db: DB, me: Actor, raw: unknown) {
 export async function blockUser(db: DB, me: Actor, blockedId: string) {
   if (blockedId === me.id) throw new UserError("You can't block yourself.");
   await db.transaction(async (tx) => {
+    // Locked first, so a join that is halfway through is finished and then undone below.
+    await tx.select({ id: cleanups.id }).from(cleanups).where(and(inArray(cleanups.hostId, [me.id, blockedId]), inArray(cleanups.status, ["open", "active"]))).orderBy(cleanups.id).for("update");
     const [them] = await tx.select({ id: user.id }).from(user).where(eq(user.id, blockedId));
     if (!them) throw new UserError("That account no longer exists.");
     await tx.insert(blocks).values({ blockerId: me.id, blockedId }).onConflictDoNothing();
     const waiting = inArray(participants.status, ["pending", "joined", "here"]);
     const unfinished = (hostId: string) => inArray(participants.cleanupId, tx.select({ id: cleanups.id }).from(cleanups)
       .where(and(eq(cleanups.hostId, hostId), inArray(cleanups.status, ["open", "active"]))));
-    await tx.update(participants).set({ status: "removed" }).where(and(eq(participants.userId, blockedId), waiting, unfinished(me.id)));
+    await tx.update(participants).set({ status: "removed" }).where(and(eq(participants.userId, blockedId), inArray(participants.status, ["pending", "joined", "here", "left"]), unfinished(me.id)));
     await tx.update(participants).set({ status: "withdrawn" }).where(and(eq(participants.userId, me.id), waiting, unfinished(blockedId)));
     // Someone else's cleanup isn't ours to change, so warn the person who blocked instead.
     const both = await tx.select({ id: cleanups.id, title: cleanups.title }).from(cleanups).where(and(
@@ -356,12 +358,12 @@ export async function deleteAccount(db: DB, me: Actor) {
     await tx.delete(session).where(eq(session.userId, me.id));
     await tx.delete(account).where(eq(account.userId, me.id));
     await tx.delete(crewMembers).where(eq(crewMembers.userId, me.id));
-    await tx.delete(notifications).where(eq(notifications.userId, me.id));
+    await tx.delete(notifications).where(or(eq(notifications.userId, me.id), eq(notifications.aboutId, me.id)));
     await tx.delete(messages).where(eq(messages.userId, me.id));
     await tx.update(guests).set({ name: "Guest" }).where(inArray(guests.cleanupId, tx.select({ id: cleanups.id }).from(cleanups).where(eq(cleanups.hostId, me.id))));
     await tx.delete(blocks).where(eq(blocks.blockerId, me.id));
     await tx.update(user).set({
-      name: "Deleted member", email: `deleted-${me.id}@deleted.invalid`, emailVerified: false, image: null, homeArea: null,
+      name: "Deleted member", email: `deleted-${me.id}@deleted.invalid`, emailVerified: false, image: null, homeArea: null, memberNo: null,
       role: "member", safetyAcceptedAt: null, suspendedAt: new Date(),
     }).where(eq(user.id, me.id));
   });

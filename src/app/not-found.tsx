@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PageHead } from "@/components/page-head";
 export default function NotFound() {
-  return <div className="mx-auto max-w-md px-4 py-16"><h1>We can&apos;t find that</h1><p className="my-4">It may have been removed, or the link is wrong.</p><Link href="/" className="btn btn-go">Back to the map</Link></div>;
+  return <><PageHead title="We can't find that">It may have been removed, or the link is wrong.</PageHead><div className="mx-auto max-w-2xl px-4 py-6"><Link href="/" className="btn btn-go">Back to the map</Link></div></>;
 }

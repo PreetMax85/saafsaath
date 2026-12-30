@@ -38,20 +38,20 @@ function Poster({ cleanups, spots, totals }: { cleanups: CleanupCard[]; spots: S
     <div>
       <section className="overflow-hidden bg-vis">
         <h1 className="relative z-[1] mx-auto max-w-6xl px-5 pt-1 !text-[clamp(2.9rem,13.2vw,3.6rem)] !leading-[.95] sm:pt-4 sm:text-center sm:!text-[clamp(3.6rem,7.6vw,6.4rem)]">Got an hour? Clean a street.</h1>
-        <div className="-mt-6 h-[318px] sm:-mt-10 sm:h-[400px] lg:h-[430px]" dangerouslySetInnerHTML={{ __html: POSTER }} />
+        <div className="-mt-6 h-[318px] sm:-mt-10 sm:h-[400px] lg:h-[max(430px,24.4vw)]" dangerouslySetInnerHTML={{ __html: POSTER }} />
       </section>
       <section className="bg-leaf text-white">
         <div className="mx-auto grid max-w-6xl gap-6 px-5 pb-8 pt-4 lg:grid-cols-2 lg:gap-14 lg:pb-14 lg:pt-8">
-          <div>
+          <div className="min-w-0">
             <Link href="/new" className="btn btn-sun w-full !text-xl text-ink lg:min-h-16">I&apos;m cleaning right now</Link>
             <p className="mt-4 text-lg leading-snug lg:text-xl">Pin your street and someone nearby can come and help. Or join a person who&apos;s already out, anywhere in {BRAND.city}.</p>
           </div>
-          <div>
+          <div className="min-w-0">
             <h2>{live.length ? "Out there now" : planned.length ? "Coming up" : "Nobody's out yet"}</h2>
             {top.length === 0 && <p className="mt-1">Someone has to go first. It could be you.</p>}
             <ul className="mt-3 space-y-2">{top.map((c) => (
               <li key={c.id}><Link href={`/c/${c.id}`} className="flex items-center gap-3 rounded-2xl bg-white px-3.5 py-2.5 text-ink hover:bg-vis-soft"><Avatar name={c.hostName} face={c.hostFace} size={48} />
-                <span className="min-w-0 flex-1 leading-snug"><strong className="block text-lg leading-tight">{c.hostName}, {c.area}</strong><span className="block">{c.capacity > c.going ? `${plural(c.capacity - c.going, "place")} left` : "Full"}, {c.phase === "active" ? `until ${fmtTime(c.endsAt)}` : fmtWhen(c.startsAt)}</span></span>
+                <span className="min-w-0 flex-1 leading-snug"><strong className="block text-lg leading-tight [overflow-wrap:anywhere]">{c.hostName}, {c.area}</strong><span className="block">{c.capacity > c.going ? `${plural(c.capacity - c.going, "place")} left` : "Full"}, {c.phase === "active" ? `until ${fmtTime(c.endsAt)}` : fmtWhen(c.startsAt)}</span></span>
                 <strong className="text-lg text-live">{c.capacity > c.going ? "Join" : "See"}</strong></Link></li>))}</ul>
           </div>
         </div>

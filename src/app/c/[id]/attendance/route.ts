@@ -11,10 +11,12 @@ export async function GET(_: Request, { params }: RouteContext<"/c/[id]/attendan
   const me = await getViewer();
   const list = me && await attendance(await getDb(), me, (await params).id);
   if (!list) return new Response("Not found", { status: 404 });
-  const lines = [["Name", "Crew", "Came", "Arrived", "Left", "Minutes", "Checked in by"],
-    ...list.rows.map((r) => [r.name, r.crew, r.came ? "Yes" : "No", at(r.in), at(r.out), r.minutes ?? "", r.how])];
+  const day = inputsInIndia(list.startsAt).day;
+  const lines = [["Name", "Roll or ID number", "Crew", "Came", "Arrived", "Left", "Minutes", "Checked in by", "Cleanup", "Date", "Place"],
+    ...list.rows.map((r) => [r.name, r.no, r.crew, r.came ? "Yes" : "No", at(r.in), at(r.out), r.minutes ?? "", r.how, list.title, day, list.place])];
+  const file = `${list.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || "cleanup"}-${day}-attendance.csv`;
   // The leading mark tells Excel the file is UTF-8, so names in Marathi and Hindi survive.
   return new Response("\uFEFF" + lines.map((l) => l.map(cell).join(",")).join("\r\n"), {
-    headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="attendance.csv"', "Cache-Control": "private, no-store" },
+    headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${file}"`, "Cache-Control": "private, no-store" },
   });
 }

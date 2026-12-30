@@ -1,8 +1,8 @@
-import { randomInt, randomUUID } from "node:crypto";
-import { and, eq, inArray, isNull, ne, or } from "drizzle-orm";
+import { createHash, randomInt, randomUUID } from "node:crypto";
+import { and, eq, inArray, isNull, like, lt, ne, or, sql } from "drizzle-orm";
 import type { z } from "zod";
 import type { DB } from "@/db";
-import { blocks, cleanups, notifications, participants, photos, user } from "@/db/schema";
+import { blocks, cleanups, notifications, participants, photos, rateLimit, user } from "@/db/schema";
 
 /** An error whose message is safe and useful to show to the person. */
 export class UserError extends Error {}
@@ -38,6 +38,12 @@ export async function isBlockedBetween(tx: Tx, a: string, b: string) {
   return rows.length > 0;
 }
 
+/** Drops anyone who has blocked, or been blocked by, the sender: their words must not reach each other. */
+export async function reachable(tx: Tx, senderId: string, ids: string[]) {
+  const blocked = await blockedWith(tx, senderId);
+  return ids.filter((id) => id !== senderId && !blocked.has(id));
+}
+
 /** Everyone who has blocked, or been blocked by, this person. */
 export async function blockedWith(tx: Tx, id: string) {
   const rows = await tx.select().from(blocks).where(or(eq(blocks.blockerId, id), eq(blocks.blockedId, id)));
@@ -66,7 +72,17 @@ export async function withdrawEverywhere(tx: Tx, userId: string, reason: string)
     inArray(participants.cleanupId, tx.select({ id: cleanups.id }).from(cleanups).where(unfinished))));
 }
 
-export async function notify(tx: Tx, userIds: string[], body: string, href: string) {
+export async function notify(tx: Tx, userIds: string[], body: string, href: string, aboutId: string | null = null) {
   const ids = [...new Set(userIds)];
-  if (ids.length) await tx.insert(notifications).values(ids.map((userId) => ({ id: newId(), userId, body, href })));
+  if (ids.length) await tx.insert(notifications).values(ids.map((userId) => ({ id: newId(), userId, body, href, aboutId })));
+}
+
+const TRIES = 10, TRIES_MS = 5 * 60_000;
+/** Ten tries per key in five minutes. The key is hashed, so no email address is stored here. */
+export async function underLimit(db: DB, key: string, now = Date.now()) {
+  const old = lt(rateLimit.lastRequest, now - TRIES_MS);
+  await db.delete(rateLimit).where(and(like(rateLimit.key, "try:%"), old));
+  const [r] = await db.insert(rateLimit).values({ id: newId(), key: `try:${createHash("sha256").update(key).digest("hex")}`, count: 1, lastRequest: now })
+    .onConflictDoUpdate({ target: rateLimit.key, set: { count: sql`${rateLimit.count} + 1` } }).returning({ count: rateLimit.count });
+  return r.count <= TRIES;
 }

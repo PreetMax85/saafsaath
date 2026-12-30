@@ -10,8 +10,8 @@ export default async function Hotspots() {
   const rows = await hotspots(await getDb());
   return (
     <>
-    <PageHead title="Places that keep getting dirty" width="max-w-3xl">Three or more cleanups in six months, and it still comes back.</PageHead>
-    <div className="mx-auto max-w-3xl px-4 py-6">
+    <PageHead title="Places that keep getting dirty">Three or more cleanups in six months, and it still comes back.</PageHead>
+    <div className="mx-auto max-w-2xl px-4 py-6">
       <p>Volunteers cleaned each of these at least three times in six months. That usually means a missing bin or missed collection, not a lack of volunteers. Take this list to your ward office.</p>
       {rows.length === 0 ? <p className="card mt-6 p-5">No repeat hotspots yet.</p> : <>
         <MapView className="no-print my-6 h-72 rounded-[18px]" fit pins={rows.map((r, i) => ({ id: String(i), lat: r.lat, lng: r.lng, type: "drive", label: `${r.area}: cleaned ${r.times} times`, count: r.times }))} />

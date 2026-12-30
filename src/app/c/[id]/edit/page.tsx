@@ -16,8 +16,8 @@ export default async function Edit({ params }: PageProps<"/c/[id]/edit">) {
   if (!["upcoming", "due", "active"].includes(c.phase)) redirect(`/c/${id}`);
   return (
     <>
-      <PageHead title="Change the details" width="max-w-xl">Everyone in the group gets an update if the time or place changes.</PageHead>
-      <div className="mx-auto max-w-xl px-4 py-6">
+      <PageHead title="Change the details">Everyone in the group gets an update if the time or place changes.</PageHead>
+      <div className="mx-auto max-w-2xl px-4 py-6">
         <EditForm id={c.id} started={c.phase === "active"} today={todayInIndia()} title={c.title} note={c.note} capacity={c.capacity} place={c.exact}
           {...inputsInIndia(c.startsAt)} minutes={Math.round((+c.endsAt - +c.startsAt) / 60_000)} />
       </div>

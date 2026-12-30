@@ -23,7 +23,7 @@ export default async function Me() {
       {notes.length > 0 && <section><h2 className="mb-3">Updates</h2>{notes.some((n) => !n.readAt) && <MarkRead />}<ul className="card max-h-80 divide-y divide-line overflow-y-auto">{notes.map((n) => <li key={n.id}><Link href={n.href} className={`block px-4 py-3 hover:bg-[#dfe9fb] ${n.readAt ? "" : "border-l-4 border-live font-semibold"}`}>{n.body}<span className="hint block font-normal">{fmtWhen(n.createdAt)}</span></Link></li>)}</ul></section>}
       {p && <ProfileView p={p} />}
       <section><h2 className="mb-3">Crew</h2><div className="card p-5"><CrewForm crews={crews} current={p?.crewId ? { id: p.crewId, name: p.crew! } : null} /></div></section>
-      <section><h2 className="mb-3">Your details</h2><div className="card p-5"><ProfileForm name={me.name} area={me.homeArea} face={p?.face ?? null} /></div></section>
+      <section><h2 className="mb-3">Your details</h2><div className="card p-5"><ProfileForm name={me.name} area={me.homeArea} memberNo={me.memberNo} face={p?.face ?? null} /></div></section>
       {blocked.length > 0 && <section><h2 className="mb-3">Blocked people</h2><ul className="card divide-y divide-line px-4">{blocked.map((b) => <li key={b.id} className="flex items-center justify-between py-2">{b.name}<ActButton className="btn btn-sm" action={unblockUser.bind(null, b.id)}>Unblock</ActButton></li>)}</ul></section>}
       <div className="flex flex-wrap items-center gap-4"><LogOut /><Link className="link" href="/safety">Safety rules</Link>{me.role === "moderator" && <Link className="link" href="/admin">Moderation</Link>}</div>
       <DeleteAccount />

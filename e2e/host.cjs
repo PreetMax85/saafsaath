@@ -50,6 +50,7 @@ const BASE = process.env.BASE ?? "http://localhost:3000", SHOTS = process.env.SH
   const csv = await rohan.request.get(`${BASE}${livePage}/attendance`);
   assert.equal(csv.status(), 200);
   assert((await csv.text()).includes(`"'=Guest 42"`));
+  assert.match(csv.headers()["content-disposition"], /filename="[a-z0-9-]+-\d{4}-\d\d-\d\d-attendance\.csv"/);
   assert.equal((await asha.request.get(`${BASE}${livePage}/attendance`)).status(), 404);
   step("host counts a guest, adds time and downloads attendance that nobody else can");
 

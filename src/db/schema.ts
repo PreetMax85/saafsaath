@@ -22,6 +22,8 @@ export const user = pgTable("user", {
   updatedAt: at("updated_at").defaultNow().$onUpdate(() => new Date()).notNull(),
   role: text("role").$type<"member" | "moderator">().default("member").notNull(),
   homeArea: text("home_area"),
+  /** A college roll number or similar. Only hosts see it, in the attendance list of cleanups the person came to. */
+  memberNo: text("member_no"),
   safetyAcceptedAt: at("safety_accepted_at"),
   suspendedAt: at("suspended_at"),
   isDemo: boolean("is_demo").default(false).notNull(),
@@ -155,8 +157,11 @@ export const participants = pgTable("participants", {
   bringing: jsonb("bringing").$type<Gear[]>().notNull(),
   joinedAt: at("joined_at").defaultNow().notNull(),
   checkedInAt: at("checked_in_at"),
-  checkinMethod: text("checkin_method").$type<"code" | "host">(),
+  /** "after" means the host added them once the time was up, so nobody knows when they arrived. */
+  checkinMethod: text("checkin_method").$type<"code" | "host" | "after">(),
   checkedOutAt: at("checked_out_at"),
+  /** Time that doesn't count between checking in and leaving: breaks, and gaps before a cleanup was reopened. */
+  awayMs: integer("away_ms").default(0).notNull(),
   shoutout: text("shoutout"),
   /** Wrong check-in codes entered, so the code can't be guessed. */
   codeTries: integer("code_tries").default(0).notNull(),
@@ -243,6 +248,8 @@ export const notifications = pgTable("notifications", {
   userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
   body: text("body").notNull(),
   href: text("href").notNull(),
+  /** Whose name is in the text, so it can go when they delete their account. */
+  aboutId: text("about_id"),
   readAt: at("read_at"),
   createdAt: at("created_at").defaultNow().notNull(),
 }, (t) => [index("notifications_user_idx").on(t.userId, t.createdAt)]);

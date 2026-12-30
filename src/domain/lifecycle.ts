@@ -3,7 +3,8 @@ export type Phase = "upcoming" | "due" | "active" | "wrapup" | "done" | "cancell
 
 export const HOUR = 3_600_000;
 export const START_EARLY_MS = HOUR;
-export const WRAPUP_MS = 24 * HOUR;
+/** A week, so a busy host can still finish on Monday and nobody loses their points. */
+export const WRAPUP_MS = 7 * 24 * HOUR;
 
 type Row = { status: "open" | "active" | "done" | "cancelled"; startsAt: Date; endsAt: Date };
 
